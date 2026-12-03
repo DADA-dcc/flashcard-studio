@@ -6,6 +6,12 @@
   const THEMES = ['light', 'forest', 'night'];
   const DAY_MS = 24 * 3600 * 1000;
 
+  const SYNC_PREFIX = 'FCS1:';
+  const GH_TOKEN_KEY = 'flashcard-studio:gh-token';
+  const GH_GIST_ID_KEY = 'flashcard-studio:gist-id';
+  const GH_API = 'https://api.github.com';
+  const GH_GIST_FILE = 'flashcard-decks.json';
+
   const SAMPLE_NOTES = `抽认卡（Flashcard）：把问题写在一面、答案写另一面，靠主动回忆来学习的小工具。
 
 间隔重复 :: 在快要遗忘的时候复习，并让每次复习的间隔逐渐变长。
@@ -39,6 +45,19 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     dashboardMasteryValue: $('dashboardMasteryValue'),
     dashboardMasteryBar: $('dashboardMasteryBar'),
     dashboardMasteryHint: $('dashboardMasteryHint'),
+    btnSync: $('btnSync'),
+    syncModal: $('syncModal'),
+    syncBackdrop: $('syncBackdrop'),
+    btnCloseSync: $('btnCloseSync'),
+    btnGenerateSyncCode: $('btnGenerateSyncCode'),
+    btnCopySyncCode: $('btnCopySyncCode'),
+    btnImportSyncCode: $('btnImportSyncCode'),
+    syncCode: $('syncCode'),
+    syncCodeInput: $('syncCodeInput'),
+    ghToken: $('ghToken'),
+    btnGistUpload: $('btnGistUpload'),
+    btnGistDownload: $('btnGistDownload'),
+    gistStatus: $('gistStatus'),
     btnClear: $('btnClear'),
     themeButtons: Array.from(document.querySelectorAll('.theme-btn')),
     card: $('card'),
@@ -1285,22 +1304,30 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     });
   }
 
-  function exportJson() {
-    const payload = {
+  function serializeCard(card) {
+    return {
+      front: card.front,
+      back: card.back,
+      srs: normalizeSrs(card.srs),
+      frontImage: card.frontImage || null,
+      backImage: card.backImage || null,
+    };
+  }
+
+  function buildExportPayload() {
+    return {
       version: 2,
       exportedAt: Date.now(),
       decks: state.decks.map((deck) => ({
         name: deck.name,
-        cards: deck.cards.map((card) => ({
-          front: card.front,
-          back: card.back,
-          srs: normalizeSrs(card.srs),
-          frontImage: card.frontImage || null,
-          backImage: card.backImage || null,
-        })),
+        cards: deck.cards.map(serializeCard),
       })),
       theme: state.theme,
     };
+  }
+
+  function exportJson() {
+    const payload = buildExportPayload();
 
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
       type: 'application/json',
@@ -1356,12 +1383,12 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
   function importData(data) {
     if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.decks)) {
       toast('文件里没有卡组');
-      return;
+      return false;
     }
 
     if (!data.decks.length) {
       toast('文件里没有卡组');
-      return;
+      return false;
     }
 
     const prepared = [];
@@ -1374,7 +1401,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
         !Array.isArray(deck.cards)
       ) {
         toast('卡组数据格式不对');
-        return;
+        return false;
       }
 
       const cards = [];
@@ -1382,7 +1409,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
       for (const card of deck.cards) {
         if (!card || typeof card !== 'object' || typeof card.front !== 'string') {
           toast('卡片数据格式不对');
-          return;
+          return false;
         }
 
         cards.push({
@@ -1418,6 +1445,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
 
     const totalCards = imported.reduce((sum, deck) => sum + deck.cards.length, 0);
     toast(`已导入 ${imported.length} 个卡组，${totalCards} 张卡`);
+    return true;
   }
 
   function importJsonFile(file) {
@@ -1438,6 +1466,263 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
 
     reader.onerror = () => toast('读取文件失败');
     reader.readAsText(file);
+  }
+
+  /* ---------- 云同步：同步码 ---------- */
+
+  function buildActiveDeckPayload() {
+    const deck = getActiveDeck();
+    if (!deck) return null;
+
+    return {
+      version: 2,
+      decks: [
+        {
+          name: deck.name,
+          cards: deck.cards.map(serializeCard),
+        },
+      ],
+    };
+  }
+
+  function encodeSyncCode(payload) {
+    const json = JSON.stringify(payload);
+    return SYNC_PREFIX + btoa(unescape(encodeURIComponent(json)));
+  }
+
+  function decodeSyncCode(text) {
+    const raw = String(text || '').trim();
+    if (!raw.startsWith(SYNC_PREFIX)) {
+      toast('同步码格式不对，应以 FCS1: 开头');
+      return null;
+    }
+
+    const body = raw.slice(SYNC_PREFIX.length).replace(/\s+/g, '');
+    if (!body) {
+      toast('同步码是空的');
+      return null;
+    }
+
+    let json;
+    try {
+      json = decodeURIComponent(escape(atob(body)));
+    } catch (err) {
+      toast('同步码解码失败，请检查是否复制完整');
+      return null;
+    }
+
+    try {
+      return JSON.parse(json);
+    } catch (err) {
+      toast('同步码内容损坏，无法解析');
+      return null;
+    }
+  }
+
+  function generateSyncCode() {
+    const payload = buildActiveDeckPayload();
+    if (!payload) {
+      toast('还没有卡组');
+      return;
+    }
+
+    els.syncCode.value = encodeSyncCode(payload);
+    toast('同步码已生成');
+  }
+
+  function copySyncCode() {
+    const code = els.syncCode.value.trim();
+    if (!code) {
+      toast('先生成同步码');
+      return;
+    }
+
+    const done = () => toast('同步码已复制');
+    const fallback = () => {
+      let ok = false;
+      try {
+        els.syncCode.focus();
+        els.syncCode.select();
+        ok = document.execCommand('copy');
+      } catch (err) {
+        ok = false;
+      }
+      toast(ok ? '同步码已复制' : '复制失败，请手动复制');
+    };
+
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(code).then(done, fallback);
+    } else {
+      fallback();
+    }
+  }
+
+  function importSyncCode() {
+    const payload = decodeSyncCode(els.syncCodeInput.value);
+    if (!payload) return;
+
+    if (importData(payload)) {
+      els.syncCodeInput.value = '';
+    }
+  }
+
+  /* ---------- 云同步：GitHub Gist ---------- */
+
+  function getGistId() {
+    try {
+      return localStorage.getItem(GH_GIST_ID_KEY) || '';
+    } catch (err) {
+      return '';
+    }
+  }
+
+  function renderGistStatus() {
+    const gistId = getGistId();
+    els.gistStatus.textContent = gistId ? `已有备份 · Gist ID ${gistId}` : '尚未上传备份';
+  }
+
+  function persistGhToken() {
+    try {
+      localStorage.setItem(GH_TOKEN_KEY, els.ghToken.value.trim());
+    } catch (err) {
+      // 隐私模式等场景下写入失败，不影响当前操作
+    }
+  }
+
+  function restoreGhToken() {
+    try {
+      els.ghToken.value = localStorage.getItem(GH_TOKEN_KEY) || '';
+    } catch (err) {
+      els.ghToken.value = '';
+    }
+  }
+
+  function setGistBusy(busy) {
+    els.btnGistUpload.disabled = busy;
+    els.btnGistDownload.disabled = busy;
+  }
+
+  function gistErrorMessage(status) {
+    if (status === 401) return 'Token 无效或已过期';
+    if (status === 404) return 'Gist 不存在';
+    if (status === 403) return '触发频率限制，稍后再试';
+    return `同步失败（HTTP ${status}）`;
+  }
+
+  async function uploadToGist() {
+    const token = els.ghToken.value.trim();
+    if (!token) {
+      toast('请先填写 GitHub Token');
+      return;
+    }
+
+    const gistId = getGistId();
+    const content = JSON.stringify(buildExportPayload(), null, 2);
+    const body = gistId
+      ? { files: { [GH_GIST_FILE]: { content } } }
+      : {
+          description: '闪卡卡备份',
+          public: false,
+          files: { [GH_GIST_FILE]: { content } },
+        };
+
+    setGistBusy(true);
+
+    try {
+      const response = await fetch(
+        gistId ? `${GH_API}/gists/${encodeURIComponent(gistId)}` : `${GH_API}/gists`,
+        {
+          method: gistId ? 'PATCH' : 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/vnd.github+json',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(body),
+        }
+      );
+
+      if (!response.ok) {
+        toast(gistErrorMessage(response.status));
+        return;
+      }
+
+      const data = await response.json();
+      if (data && typeof data.id === 'string' && data.id) {
+        try {
+          localStorage.setItem(GH_GIST_ID_KEY, data.id);
+        } catch (err) {
+          // 写入失败不影响本次上传结果
+        }
+        renderGistStatus();
+      }
+      toast(gistId ? '已更新 Gist 备份' : '已上传到 Gist');
+    } catch (err) {
+      toast('网络异常，请检查网络');
+    } finally {
+      setGistBusy(false);
+    }
+  }
+
+  async function downloadFromGist() {
+    const token = els.ghToken.value.trim();
+    if (!token) {
+      toast('请先填写 GitHub Token');
+      return;
+    }
+
+    const gistId = getGistId();
+    if (!gistId) {
+      toast('还没有 Gist 备份，请先上传');
+      return;
+    }
+
+    setGistBusy(true);
+
+    try {
+      const response = await fetch(`${GH_API}/gists/${encodeURIComponent(gistId)}`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+        },
+      });
+
+      if (!response.ok) {
+        toast(gistErrorMessage(response.status));
+        return;
+      }
+
+      const data = await response.json();
+      const file = data && data.files ? data.files[GH_GIST_FILE] : null;
+      if (!file || typeof file.content !== 'string') {
+        toast('Gist 里没有备份文件');
+        return;
+      }
+
+      let payload;
+      try {
+        payload = JSON.parse(file.content);
+      } catch (err) {
+        toast('备份内容损坏');
+        return;
+      }
+
+      importData(payload);
+    } catch (err) {
+      toast('网络异常，请检查网络');
+    } finally {
+      setGistBusy(false);
+    }
+  }
+
+  function openSync() {
+    setDeckListOpen(false);
+    renderGistStatus();
+    els.syncModal.hidden = false;
+  }
+
+  function closeSync() {
+    els.syncModal.hidden = true;
   }
 
   function downloadCanvas(canvas, filename, message) {
@@ -1665,6 +1950,15 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
   els.btnDashboard.addEventListener('click', openDashboard);
   els.btnCloseDashboard.addEventListener('click', closeDashboard);
   els.dashboardBackdrop.addEventListener('click', closeDashboard);
+  els.btnSync.addEventListener('click', openSync);
+  els.btnCloseSync.addEventListener('click', closeSync);
+  els.syncBackdrop.addEventListener('click', closeSync);
+  els.btnGenerateSyncCode.addEventListener('click', generateSyncCode);
+  els.btnCopySyncCode.addEventListener('click', copySyncCode);
+  els.btnImportSyncCode.addEventListener('click', importSyncCode);
+  els.btnGistUpload.addEventListener('click', uploadToGist);
+  els.btnGistDownload.addEventListener('click', downloadFromGist);
+  els.ghToken.addEventListener('input', persistGhToken);
   els.btnRestartQuiz.addEventListener('click', restartReview);
   els.btnBackBrowse.addEventListener('click', backToBrowse);
 
@@ -1769,6 +2063,11 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
       return;
     }
 
+    if (!els.syncModal.hidden) {
+      if (event.key === 'Escape') closeSync();
+      return;
+    }
+
     const tag = (event.target.tagName || '').toLowerCase();
     if (event.key === 'Escape' && deckListOpen) {
       setDeckListOpen(false);
@@ -1795,6 +2094,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
   const restored = load();
   ensureActiveDeck();
   applyTheme(state.theme, true);
+  restoreGhToken();
   els.notes.value = state.notes;
   render();
   if (restored) {

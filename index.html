@@ -100,6 +100,7 @@
             <span id="dueBadge" class="due-badge" hidden>今日待复习 0 张</span>
             <button id="btnExportOne" class="btn btn-ghost btn-small" type="button">导出这张</button>
             <button id="btnDashboard" class="btn btn-ghost btn-small" type="button">看板</button>
+            <button id="btnSync" class="btn btn-ghost btn-small" type="button">同步</button>
             <div class="seg" role="group" aria-label="模式">
               <button id="modeBrowse" class="seg-btn is-active" type="button" aria-pressed="true">浏览</button>
               <button id="modeQuiz" class="seg-btn" type="button" aria-pressed="false">复习</button>
@@ -216,6 +217,65 @@
         </div>
         <div class="mastery-track"><div id="dashboardMasteryBar" class="mastery-bar"></div></div>
         <p id="dashboardMasteryHint" class="dashboard-hint">已掌握 0 / 共 0 张</p>
+      </div>
+    </section>
+  </div>
+
+  <div id="syncModal" class="dashboard-modal" hidden>
+    <div id="syncBackdrop" class="dashboard-backdrop"></div>
+    <section class="dashboard-panel sync-panel" role="dialog" aria-modal="true" aria-labelledby="syncTitle">
+      <div class="dashboard-head">
+        <div>
+          <span class="dashboard-kicker">云同步</span>
+          <h2 id="syncTitle">同步与备份</h2>
+          <p class="dashboard-deck-name">同步码零账号；Gist 需要你自己的 Token</p>
+        </div>
+        <button id="btnCloseSync" class="btn btn-ghost btn-small" type="button">关闭</button>
+      </div>
+
+      <div class="sync-section">
+        <h3>方案 A · 同步码</h3>
+        <p class="sync-desc">把当前卡组压成一段文本，发给别人或存到别处，无需账号。</p>
+        <div class="sync-actions">
+          <button id="btnGenerateSyncCode" class="btn btn-primary btn-small" type="button">生成同步码</button>
+          <button id="btnCopySyncCode" class="btn btn-ghost btn-small" type="button">复制</button>
+        </div>
+        <textarea
+          id="syncCode"
+          class="sync-textarea"
+          readonly
+          spellcheck="false"
+          placeholder="点「生成同步码」后显示在这里"
+        ></textarea>
+        <textarea
+          id="syncCodeInput"
+          class="sync-textarea"
+          spellcheck="false"
+          placeholder="粘贴 FCS1: 开头的同步码"
+        ></textarea>
+        <div class="sync-actions">
+          <button id="btnImportSyncCode" class="btn btn-ghost btn-small" type="button">导入同步码</button>
+        </div>
+      </div>
+
+      <div class="sync-section">
+        <h3>方案 B · GitHub Gist（可选）</h3>
+        <p class="sync-desc">Token 只存在这台浏览器，不会上传到任何第三方；请勿在公共电脑使用。</p>
+        <label class="sync-label" for="ghToken">GitHub Token</label>
+        <input
+          id="ghToken"
+          class="sync-input"
+          type="password"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="ghp_..."
+        />
+        <p class="sync-hint">GitHub → Settings → Developer settings → Personal access tokens，勾选 gist 权限即可。</p>
+        <div class="sync-actions">
+          <button id="btnGistUpload" class="btn btn-primary btn-small" type="button">上传到 Gist</button>
+          <button id="btnGistDownload" class="btn btn-ghost btn-small" type="button">从 Gist 下载</button>
+        </div>
+        <p id="gistStatus" class="sync-status">尚未上传备份</p>
       </div>
     </section>
   </div>
