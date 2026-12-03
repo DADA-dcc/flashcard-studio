@@ -476,6 +476,30 @@ textarea::placeholder {
   border-radius: 10px;
 }
 
+.template-select {
+  max-width: 150px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--ghost-bg);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  outline: none;
+}
+
+.template-select:hover {
+  border-color: var(--line-strong);
+  background: var(--ghost-hover-bg);
+}
+
+.template-select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 /* 卡片区工具栏 */
 .stage-wrap {
   padding: 18px 22px 22px;

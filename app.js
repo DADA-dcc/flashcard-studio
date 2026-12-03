@@ -12,6 +12,56 @@
   const GH_API = 'https://api.github.com';
   const GH_GIST_FILE = 'flashcard-decks.json';
 
+  const EXPORT_FONT = '"PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif';
+
+  const EXPORT_PALETTES = {
+    light: {
+      bgA: '#f7f4ec',
+      bgB: '#efe9db',
+      card: '#fffdf9',
+      cardBorder: '#eae3d5',
+      cardShadow: 'rgba(52, 44, 30, 0.16)',
+      ink: '#1b1a18',
+      muted: '#6f6a61',
+      faint: '#a39b8d',
+      divider: '#ece6da',
+      imageBg: '#f6f2e8',
+      accent: '#4f46e5',
+      accentText: '#4338ca',
+      accentSoft: '#eeecff',
+    },
+    forest: {
+      bgA: '#f5f1e4',
+      bgB: '#e9e3d2',
+      card: '#fffdf5',
+      cardBorder: '#ddd7c5',
+      cardShadow: 'rgba(30, 45, 35, 0.18)',
+      ink: '#14332a',
+      muted: '#5c6f63',
+      faint: '#8b9a8e',
+      divider: '#e6e0cf',
+      imageBg: '#f3efe2',
+      accent: '#2f6b4f',
+      accentText: '#1f5c43',
+      accentSoft: '#e6f0e8',
+    },
+    night: {
+      bgA: '#101a2e',
+      bgB: '#0b1220',
+      card: '#16223a',
+      cardBorder: '#283857',
+      cardShadow: 'rgba(0, 0, 0, 0.5)',
+      ink: '#e8eefb',
+      muted: '#a0aec6',
+      faint: '#8b98b0',
+      divider: '#283857',
+      imageBg: '#1c2a45',
+      accent: '#5468e8',
+      accentText: '#a9c1ff',
+      accentSoft: '#1b2848',
+    },
+  };
+
   const SAMPLE_NOTES = `抽认卡（Flashcard）：把问题写在一面、答案写另一面，靠主动回忆来学习的小工具。
 
 间隔重复 :: 在快要遗忘的时候复习，并让每次复习的间隔逐渐变长。
@@ -31,6 +81,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     btnEmptySample: $('btnEmptySample'),
     btnExport: $('btnExport'),
     btnExportOne: $('btnExportOne'),
+    exportTemplate: $('exportTemplate'),
     btnExportJson: $('btnExportJson'),
     btnImportJson: $('btnImportJson'),
     importFile: $('importFile'),
@@ -1789,7 +1840,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     downloadCanvas(canvas, `闪卡卡-${formatDate(new Date())}.png`, '已导出 PNG');
   }
 
-  function drawExportImage(ctx, img, x, y, maxWidth, maxHeight, radius) {
+  function drawExportImage(ctx, img, x, y, maxWidth, maxHeight, radius, background) {
     const width = img.naturalWidth || img.width;
     const height = img.naturalHeight || img.height;
     if (!width || !height) return;
@@ -1803,74 +1854,73 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     ctx.save();
     roundRect(ctx, x, y, maxWidth, maxHeight, radius);
     ctx.clip();
-    ctx.fillStyle = '#f6f2e8';
+    ctx.fillStyle = background || '#f6f2e8';
     ctx.fillRect(x, y, maxWidth, maxHeight);
     ctx.drawImage(img, drawX, drawY, drawWidth, drawHeight);
     ctx.restore();
   }
 
-  async function exportOne() {
-    if (!state.cards.length || state.reviewDone) return;
+  function getExportPalette() {
+    return EXPORT_PALETTES[state.theme] || EXPORT_PALETTES.light;
+  }
 
-    const card = state.cards[state.index];
-    const imageSrc = card.frontImage || card.backImage || null;
-    let picture = null;
-
-    if (imageSrc) {
-      try {
-        picture = await loadImage(imageSrc);
-      } catch (err) {
-        toast('图片加载失败');
-        return;
-      }
-    }
-
-    const hasImage = Boolean(picture);
-    const width = 750;
-    const height = 1000;
+  function createExportCanvas(width, height, palette) {
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext('2d');
-    const fontStack = '"PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif';
 
-    // 浅色背景
     const bg = ctx.createLinearGradient(0, 0, width, height);
-    bg.addColorStop(0, '#f7f4ec');
-    bg.addColorStop(1, '#efe9db');
+    bg.addColorStop(0, palette.bgA);
+    bg.addColorStop(1, palette.bgB);
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, width, height);
 
-    // 圆角卡片
-    const cardX = 36;
-    const cardY = 36;
-    const cardW = width - 72;
-    const cardH = height - 72;
+    return { canvas, ctx };
+  }
 
+  function drawExportCardBase(ctx, x, y, w, h, radius, palette) {
     ctx.save();
-    ctx.shadowColor = 'rgba(52, 44, 30, 0.16)';
-    ctx.shadowBlur = 40;
-    ctx.shadowOffsetY = 16;
-    roundRect(ctx, cardX, cardY, cardW, cardH, 32);
-    ctx.fillStyle = '#fffdf9';
+    ctx.shadowColor = palette.cardShadow;
+    ctx.shadowBlur = 36;
+    ctx.shadowOffsetY = 14;
+    roundRect(ctx, x, y, w, h, radius);
+    ctx.fillStyle = palette.card;
     ctx.fill();
     ctx.restore();
 
-    ctx.strokeStyle = '#eae3d5';
+    ctx.strokeStyle = palette.cardBorder;
     ctx.lineWidth = 1;
-    roundRect(ctx, cardX + 0.5, cardY + 0.5, cardW - 1, cardH - 1, 32);
+    roundRect(ctx, x + 0.5, y + 0.5, w - 1, h - 1, radius);
     ctx.stroke();
+  }
+
+  function drawWatermark(ctx, width, height, palette, marginX, marginY) {
+    ctx.save();
+    ctx.fillStyle = palette.faint;
+    ctx.font = `500 12px ${EXPORT_FONT}`;
+    ctx.textAlign = 'right';
+    ctx.fillText('闪卡卡 FlashCard Studio', width - marginX, height - marginY);
+    ctx.restore();
+  }
+
+  function drawPortraitCard(card, picture, palette) {
+    const width = 750;
+    const height = 1000;
+    const { canvas, ctx } = createExportCanvas(width, height, palette);
+    const hasImage = Boolean(picture);
+
+    drawExportCardBase(ctx, 36, 36, width - 72, height - 72, 32, palette);
 
     const left = 80;
     const contentW = width - left * 2;
 
-    // 顶部小字
-    ctx.fillStyle = '#a39b8d';
-    ctx.font = `600 15px ${fontStack}`;
+    ctx.fillStyle = palette.faint;
+    ctx.font = `600 15px ${EXPORT_FONT}`;
     ctx.fillText('闪卡卡 FlashCard Studio', left, 108);
 
     if (hasImage) {
-      drawExportImage(ctx, picture, left, 140, contentW, 280, 20);
+      drawExportImage(ctx, picture, left, 140, contentW, 280, 20, palette.imageBg);
     }
 
     // 正面：最多 6 行
@@ -1879,8 +1929,8 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     const frontTop = hasImage ? 452 : 200;
     const frontSpace = hasImage ? 250 : 420;
 
-    ctx.fillStyle = '#1b1a18';
-    ctx.font = `700 ${frontSize}px ${fontStack}`;
+    ctx.fillStyle = palette.ink;
+    ctx.font = `700 ${frontSize}px ${EXPORT_FONT}`;
     const frontLines = wrapText(ctx, card.front, contentW, 6);
     let frontY =
       frontTop +
@@ -1894,7 +1944,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
 
     // 分隔线
     const dividerY = hasImage ? 730 : 700;
-    ctx.strokeStyle = '#ece6da';
+    ctx.strokeStyle = palette.divider;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(left, dividerY);
@@ -1906,8 +1956,8 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     const backLineHeight = hasImage ? 32 : 36;
     const backTop = hasImage ? 765 : 754;
 
-    ctx.fillStyle = '#6f6a61';
-    ctx.font = `400 ${backSize}px ${fontStack}`;
+    ctx.fillStyle = palette.muted;
+    ctx.font = `400 ${backSize}px ${EXPORT_FONT}`;
     const backLines = wrapText(ctx, card.back || '（没有背面内容）', contentW, 4);
     let backY = backTop;
 
@@ -1917,15 +1967,277 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     });
 
     // 右下角进度
-    ctx.fillStyle = '#a39b8d';
-    ctx.font = `600 16px ${fontStack}`;
+    ctx.fillStyle = palette.faint;
+    ctx.font = `600 16px ${EXPORT_FONT}`;
     ctx.textAlign = 'right';
     ctx.fillText(`${state.index + 1} / ${state.cards.length}`, width - left, 924);
     ctx.textAlign = 'left';
 
+    drawWatermark(ctx, width, height, palette, 72, 38);
+
+    return canvas;
+  }
+
+  function drawLandscapeCard(card, frontImage, backImage, palette) {
+    const width = 1200;
+    const height = 675;
+    const { canvas, ctx } = createExportCanvas(width, height, palette);
+
+    drawExportCardBase(ctx, 32, 32, width - 64, height - 64, 28, palette);
+
+    const midX = width / 2;
+    const leftX = 76;
+    const rightX = midX + 36;
+    const leftW = midX - leftX - 36;
+    const rightW = width - 64 - rightX;
+
+    ctx.strokeStyle = palette.divider;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(midX, 104);
+    ctx.lineTo(midX, height - 80);
+    ctx.stroke();
+
+    ctx.fillStyle = palette.accentText;
+    ctx.font = `700 16px ${EXPORT_FONT}`;
+    ctx.fillText('题目', leftX, 104);
+    ctx.fillText('答案', rightX, 104);
+
+    if (frontImage) {
+      drawExportImage(ctx, frontImage, leftX, 132, leftW, 208, 18, palette.imageBg);
+    }
+
+    const frontTop = frontImage ? 392 : 190;
+    ctx.fillStyle = palette.ink;
+    ctx.font = `700 34px ${EXPORT_FONT}`;
+    const frontLines = wrapText(ctx, card.front, leftW, frontImage ? 4 : 6);
+    let frontY = frontTop;
+    frontLines.forEach((line) => {
+      ctx.fillText(line, leftX, frontY);
+      frontY += 50;
+    });
+
+    if (backImage) {
+      drawExportImage(ctx, backImage, rightX, 132, rightW, 208, 18, palette.imageBg);
+    }
+
+    const backTop = backImage ? 392 : 190;
+    ctx.fillStyle = palette.muted;
+    ctx.font = `400 24px ${EXPORT_FONT}`;
+    const backLines = wrapText(ctx, card.back || '（没有背面内容）', rightW, backImage ? 6 : 9);
+    let backY = backTop;
+    backLines.forEach((line) => {
+      ctx.fillText(line, rightX, backY);
+      backY += 38;
+    });
+
+    drawWatermark(ctx, width, height, palette, 44, 34);
+
+    return canvas;
+  }
+
+  function drawSquareCard(card, frontImage, palette) {
+    const width = 1080;
+    const height = 1080;
+    const { canvas, ctx } = createExportCanvas(width, height, palette);
+
+    drawExportCardBase(ctx, 48, 48, width - 96, height - 96, 36, palette);
+
+    const left = 120;
+    const contentW = width - left * 2;
+
+    ctx.fillStyle = palette.accentText;
+    ctx.font = `700 18px ${EXPORT_FONT}`;
+    ctx.fillText('题目', left, 140);
+
+    if (frontImage) {
+      drawExportImage(ctx, frontImage, left, 178, contentW, 420, 24, palette.imageBg);
+    }
+
+    const top = frontImage ? 660 : 230;
+    const bottom = height - 190;
+    const lineHeight = frontImage ? 74 : 88;
+    const frontSize = frontImage ? 48 : 58;
+
+    ctx.fillStyle = palette.ink;
+    ctx.font = `700 ${frontSize}px ${EXPORT_FONT}`;
+    const frontLines = wrapText(ctx, card.front, contentW, frontImage ? 4 : 6);
+    let frontY =
+      top + Math.max(0, (bottom - top - frontLines.length * lineHeight) / 2) + lineHeight * 0.7;
+
+    frontLines.forEach((line) => {
+      ctx.fillText(line, left, frontY);
+      frontY += lineHeight;
+    });
+
+    const deck = getActiveDeck();
+    const deckName = deck ? deck.name : '默认卡组';
+    ctx.fillStyle = palette.muted;
+    ctx.font = `500 20px ${EXPORT_FONT}`;
+    const deckLines = wrapText(ctx, `闪卡卡 · ${deckName}`, 720, 1);
+    if (deckLines.length) ctx.fillText(deckLines[0], left, height - 86);
+
+    drawWatermark(ctx, width, height, palette, 120, 58);
+
+    return canvas;
+  }
+
+  function drawDeckCover(palette) {
+    const deck = getActiveDeck();
+    if (!deck) return null;
+
+    const width = 1080;
+    const height = 1350;
+    const { canvas, ctx } = createExportCanvas(width, height, palette);
+
+    drawExportCardBase(ctx, 60, 60, width - 120, height - 120, 40, palette);
+
+    const left = 120;
+    const contentW = width - left * 2;
+
+    ctx.fillStyle = palette.accent;
+    roundRect(ctx, left, 150, 10, 58, 5);
+    ctx.fill();
+
+    ctx.fillStyle = palette.ink;
+    ctx.font = `800 42px ${EXPORT_FONT}`;
+    ctx.fillText('闪卡卡', left + 26, 196);
+
+    ctx.fillStyle = palette.faint;
+    ctx.font = `500 15px ${EXPORT_FONT}`;
+    ctx.fillText('FlashCard Studio', left + 26, 226);
+
+    ctx.fillStyle = palette.ink;
+    ctx.font = `800 62px ${EXPORT_FONT}`;
+    const nameLines = wrapText(ctx, deck.name, contentW, 2);
+    let nameY = 332;
+    nameLines.forEach((line) => {
+      ctx.fillText(line, left, nameY);
+      nameY += 76;
+    });
+
+    ctx.fillStyle = palette.accentText;
+    ctx.font = `700 30px ${EXPORT_FONT}`;
+    ctx.fillText(`${deck.cards.length} 张卡片`, left, nameY + 18);
+
+    const dividerY = nameY + 72;
+    ctx.strokeStyle = palette.divider;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(left, dividerY);
+    ctx.lineTo(width - left, dividerY);
+    ctx.stroke();
+
+    ctx.fillStyle = palette.faint;
+    ctx.font = `600 16px ${EXPORT_FONT}`;
+    ctx.fillText('前 3 张', left, dividerY + 44);
+
+    const preview = deck.cards.slice(0, 3);
+    let rowY = dividerY + 108;
+
+    if (!preview.length) {
+      ctx.fillStyle = palette.muted;
+      ctx.font = `400 26px ${EXPORT_FONT}`;
+      ctx.fillText('这个卡组还没有卡片', left, rowY);
+    }
+
+    preview.forEach((item, index) => {
+      ctx.fillStyle = palette.accentSoft;
+      roundRect(ctx, left, rowY - 34, 44, 44, 12);
+      ctx.fill();
+
+      ctx.fillStyle = palette.accentText;
+      ctx.font = `700 18px ${EXPORT_FONT}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(String(index + 1), left + 22, rowY - 6);
+      ctx.textAlign = 'left';
+
+      ctx.fillStyle = palette.ink;
+      ctx.font = `400 28px ${EXPORT_FONT}`;
+      const lines = wrapText(ctx, item.front, contentW - 76, 2);
+      let textY = rowY;
+      lines.forEach((line) => {
+        ctx.fillText(line, left + 68, textY);
+        textY += 36;
+      });
+
+      rowY += 168;
+    });
+
+    drawWatermark(ctx, width, height, palette, 72, 50);
+
+    return canvas;
+  }
+
+  function safeFilePart(text) {
+    return String(text || '').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40) || '卡组';
+  }
+
+  async function loadOneExportImage(src) {
+    if (!src) return null;
+    try {
+      return await loadImage(src);
+    } catch (err) {
+      toast('图片加载失败');
+      return undefined;
+    }
+  }
+
+  async function exportOne() {
+    if (!state.cards.length || state.reviewDone) return;
+
+    const template = els.exportTemplate ? els.exportTemplate.value : 'portrait';
+    const palette = getExportPalette();
+    const date = formatDate(new Date());
+
+    if (template === 'cover') {
+      const canvas = drawDeckCover(palette);
+      if (!canvas) return;
+      const deck = getActiveDeck();
+      const name = safeFilePart(deck ? deck.name : '卡组');
+      downloadCanvas(canvas, `闪卡卡-卡组封面-${name}-${date}.png`, '已导出卡组封面');
+      return;
+    }
+
+    const card = state.cards[state.index];
+    let canvas;
+
+    if (template === 'landscape') {
+      const frontImage = await loadOneExportImage(card.frontImage);
+      if (frontImage === undefined) return;
+      const backImage = await loadOneExportImage(card.backImage);
+      if (backImage === undefined) return;
+
+      canvas = drawLandscapeCard(card, frontImage, backImage, palette);
+      downloadCanvas(
+        canvas,
+        `闪卡卡-横版-第${state.index + 1}张-${date}.png`,
+        '已导出横版卡片'
+      );
+      return;
+    }
+
+    if (template === 'square') {
+      const picture = await loadOneExportImage(card.frontImage);
+      if (picture === undefined) return;
+
+      canvas = drawSquareCard(card, picture, palette);
+      downloadCanvas(
+        canvas,
+        `闪卡卡-方形-第${state.index + 1}张-${date}.png`,
+        '已导出方形分享图'
+      );
+      return;
+    }
+
+    const imageSrc = card.frontImage || card.backImage || null;
+    const picture = await loadOneExportImage(imageSrc);
+    if (picture === undefined) return;
+
+    canvas = drawPortraitCard(card, picture, palette);
     downloadCanvas(
       canvas,
-      `闪卡卡-第${state.index + 1}张-${formatDate(new Date())}.png`,
+      `闪卡卡-第${state.index + 1}张-${date}.png`,
       '已导出这张卡片'
     );
   }
