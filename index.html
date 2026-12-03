@@ -94,10 +94,11 @@
             </div>
           </div>
           <div class="toolbar-right">
+            <span id="dueBadge" class="due-badge" hidden>今日待复习 0 张</span>
             <button id="btnExportOne" class="btn btn-ghost btn-small" type="button">导出这张</button>
             <div class="seg" role="group" aria-label="模式">
               <button id="modeBrowse" class="seg-btn is-active" type="button" aria-pressed="true">浏览</button>
-              <button id="modeQuiz" class="seg-btn" type="button" aria-pressed="false">自测</button>
+              <button id="modeQuiz" class="seg-btn" type="button" aria-pressed="false">复习</button>
             </div>
           </div>
         </div>
@@ -107,11 +108,13 @@
             <div class="card-inner">
               <div class="face face-front">
                 <span class="face-tag">题目</span>
+                <span id="cardDueFront" class="card-due" hidden></span>
                 <div id="frontText" class="face-text"></div>
                 <span class="flip-hint">点击翻面</span>
               </div>
               <div class="face face-back">
                 <span class="face-tag">答案</span>
+                <span id="cardDueBack" class="card-due" hidden></span>
                 <div id="backText" class="face-text"></div>
                 <span class="flip-hint">点击回到题目</span>
               </div>
@@ -124,36 +127,39 @@
             <button id="btnEmptySample" class="btn btn-ghost" type="button">用示例笔记试试</button>
           </div>
 
+          <div id="reviewEmpty" class="empty" hidden>
+            <div class="empty-icon" aria-hidden="true"></div>
+            <p>今天没有要复习的卡片</p>
+          </div>
+
           <div id="resultPanel" class="result-panel" hidden>
             <div class="result-head">
               <div>
-                <span class="result-kicker">自测完成</span>
+                <span class="result-kicker">复习完成</span>
                 <div class="result-rate">
-                  <span id="resultRate">0</span><span class="result-unit">%</span>
+                  <span id="reviewedCount">0</span><span class="result-unit">张</span>
                 </div>
               </div>
-              <p id="resultSummary" class="result-summary">记住 0 张 / 没记住 0 张</p>
+              <p id="reviewSummary" class="result-summary">本次复习 0 张 · 记住 0 张</p>
             </div>
 
-            <div id="resultMissed" class="result-missed" hidden>
-              <h3>没记住的卡片（点一下回到那张）</h3>
-              <ul id="resultMissedList" class="missed-list"></ul>
-              <p id="resultMore" class="missed-more" hidden></p>
-            </div>
+            <p id="nextDueText" class="next-due">下次到期：暂无</p>
 
             <div class="result-actions">
-              <button id="btnRestartQuiz" class="btn btn-primary" type="button">重新测一遍</button>
+              <button id="btnRestartQuiz" class="btn btn-primary" type="button">重新复习</button>
               <button id="btnBackBrowse" class="btn btn-ghost" type="button">回到浏览</button>
             </div>
           </div>
         </div>
 
         <div id="quizBar" class="quiz-bar" hidden>
-          <span id="quizStat" class="quiz-stat">正确率 --</span>
-          <span id="quizHint" class="quiz-hint">先翻面看答案，再判断记没记住</span>
+          <span id="quizStat" class="quiz-stat">已复习 0 / 0</span>
+          <span id="quizHint" class="quiz-hint">先自己回想答案，再点击卡片翻面</span>
           <div id="quizActions" class="quiz-actions" hidden>
-            <button id="btnUnknown" class="btn btn-rate unknown" type="button">没记住</button>
-            <button id="btnKnown" class="btn btn-rate known" type="button">记住了</button>
+            <button id="btnAgain" class="btn btn-rate again" type="button">忘了</button>
+            <button id="btnHard" class="btn btn-rate hard" type="button">有点难</button>
+            <button id="btnGood" class="btn btn-rate good" type="button">记得</button>
+            <button id="btnEasy" class="btn btn-rate easy" type="button">简单</button>
           </div>
         </div>
 

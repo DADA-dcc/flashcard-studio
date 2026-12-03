@@ -4,6 +4,7 @@
   const STORAGE_KEY = 'flashcard-studio:v1';
   const THEME_KEY = 'flashcard-studio:theme';
   const THEMES = ['light', 'forest', 'night'];
+  const DAY_MS = 24 * 3600 * 1000;
 
   const SAMPLE_NOTES = `抽认卡（Flashcard）：把问题写在一面、答案写另一面，靠主动回忆来学习的小工具。
 
@@ -31,13 +32,15 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     backText: $('backText'),
     empty: $('empty'),
     resultPanel: $('resultPanel'),
-    resultRate: $('resultRate'),
-    resultSummary: $('resultSummary'),
-    resultMissed: $('resultMissed'),
-    resultMissedList: $('resultMissedList'),
-    resultMore: $('resultMore'),
+    reviewedCount: $('reviewedCount'),
+    reviewSummary: $('reviewSummary'),
+    nextDueText: $('nextDueText'),
     btnRestartQuiz: $('btnRestartQuiz'),
     btnBackBrowse: $('btnBackBrowse'),
+    reviewEmpty: $('reviewEmpty'),
+    dueBadge: $('dueBadge'),
+    cardDueFront: $('cardDueFront'),
+    cardDueBack: $('cardDueBack'),
     progressLabel: $('progressLabel'),
     progressBar: $('progressBar'),
     modeBrowse: $('modeBrowse'),
@@ -46,8 +49,10 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     quizStat: $('quizStat'),
     quizHint: $('quizHint'),
     quizActions: $('quizActions'),
-    btnUnknown: $('btnUnknown'),
-    btnKnown: $('btnKnown'),
+    btnAgain: $('btnAgain'),
+    btnHard: $('btnHard'),
+    btnGood: $('btnGood'),
+    btnEasy: $('btnEasy'),
     btnPrev: $('btnPrev'),
     btnFlip: $('btnFlip'),
     btnNext: $('btnNext'),
@@ -68,12 +73,14 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     index: 0,
     flipped: false,
     mode: 'browse',
-    results: {},
     notes: '',
     theme: 'light',
-    resultOpen: false,
     decks: [],
     activeDeckId: '',
+    reviewQueue: [],
+    reviewPos: 0,
+    reviewRatings: {},
+    reviewDone: false,
   };
 
   let toastTimer = 0;
@@ -92,6 +99,26 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
 
   function defaultSrs() {
     return { ef: 2.5, interval: 0, reps: 0, due: null, lastRating: null };
+  }
+
+  function schedule(srs, q) {
+    let { ef, interval, reps } = srs;
+
+    if (q < 3) {
+      reps = 0;
+      interval = 1; // 明天再来
+    } else {
+      if (reps === 0) interval = 1;
+      else if (reps === 1) interval = 6;
+      else interval = Math.round(interval * ef);
+      reps += 1;
+    }
+
+    ef = ef + (0.1 - (5 - q) * (0.08 + (5 - q) * 0.02));
+    if (ef < 1.3) ef = 1.3;
+
+    const due = Date.now() + interval * 24 * 3600 * 1000;
+    return { ef, interval, reps, due, lastRating: q };
   }
 
   function makeDeck(name) {
@@ -341,8 +368,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
         state.cards = deck.cards;
         state.index = 0;
         state.mode = 'browse';
-        state.results = {};
-        state.resultOpen = false;
+        resetReviewState();
         state.notes = typeof data.notes === 'string' ? data.notes : '';
         state.theme = getSavedTheme();
 
@@ -358,32 +384,72 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
 
   /* ---------- 渲染 ---------- */
 
-  function clamp(value, min, max) {
-    return Math.min(Math.max(value, min), max);
+  function isDueCard(card, now = Date.now()) {
+    const due = card && card.srs ? card.srs.due : null;
+    return due === null || due === undefined || due <= now;
   }
 
-  function getQuizStats() {
-    const ids = new Set(state.cards.map((card) => card.id));
-    let known = 0;
-    let total = 0;
-
-    Object.keys(state.results).forEach((id) => {
-      if (!ids.has(id)) return;
-      total += 1;
-      if (state.results[id] === 'known') known += 1;
-    });
-
-    return { known, total, rate: total ? Math.round((known / total) * 100) : 0 };
+  function countDueCards() {
+    const now = Date.now();
+    return state.cards.filter((card) => isDueCard(card, now)).length;
   }
 
-  function isQuizComplete() {
-    return (
-      state.mode === 'quiz' &&
-      state.cards.length > 0 &&
-      state.cards.every(
-        (card) => state.results[card.id] === 'known' || state.results[card.id] === 'unknown'
-      )
-    );
+  function resetReviewState() {
+    state.reviewQueue = [];
+    state.reviewPos = 0;
+    state.reviewRatings = {};
+    state.reviewDone = false;
+  }
+
+  function getReviewCard() {
+    if (state.mode !== 'review') return null;
+    const id = state.reviewQueue[state.reviewPos];
+    if (!id) return null;
+    return state.cards.find((card) => card.id === id) || null;
+  }
+
+  function startReview() {
+    const deck = ensureActiveDeck();
+    const now = Date.now();
+
+    state.mode = 'review';
+    state.reviewQueue = deck.cards
+      .filter((card) => isDueCard(card, now))
+      .map((card) => card.id);
+    state.reviewPos = 0;
+    state.reviewRatings = {};
+    state.reviewDone = false;
+    state.flipped = false;
+
+    if (state.reviewQueue.length) {
+      const firstIndex = deck.cards.findIndex((card) => card.id === state.reviewQueue[0]);
+      state.index = firstIndex > -1 ? firstIndex : 0;
+    } else {
+      state.index = 0;
+    }
+  }
+
+  function getDueLabel(card) {
+    const due = card && card.srs ? card.srs.due : null;
+    if (due === null || due === undefined) return '新卡';
+
+    const days = Math.max(0, Math.ceil((due - Date.now()) / DAY_MS));
+    return `下次复习：${days} 天后`;
+  }
+
+  function getNextDue() {
+    const dues = state.cards
+      .map((card) => (card.srs ? card.srs.due : null))
+      .filter((due) => due !== null && due !== undefined);
+
+    return dues.length ? Math.min(...dues) : null;
+  }
+
+  function formatNextDue(due, now = Date.now()) {
+    const days = Math.ceil((due - now) / DAY_MS);
+    if (days <= 1) return '明天';
+    if (days <= 7) return `${days} 天后`;
+    return formatDate(new Date(due));
   }
 
   function getSavedTheme() {
@@ -471,8 +537,8 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
   function resetDeckView() {
     state.index = 0;
     state.flipped = false;
-    state.results = {};
-    state.resultOpen = false;
+    state.mode = 'browse';
+    resetReviewState();
   }
 
   function activateDeck(id, message) {
@@ -555,102 +621,102 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     activateDeck(nextDeck.id, '已删除卡组');
   }
 
-  function renderResults() {
-    const missed = [];
+  function renderReviewPanel() {
+    const reviewed = Object.keys(state.reviewRatings).length;
+    const remembered = Object.values(state.reviewRatings).filter(
+      (quality) => quality >= 3
+    ).length;
 
-    state.cards.forEach((card, index) => {
-      if (state.results[card.id] === 'unknown') {
-        missed.push({ card, index });
-      }
-    });
+    els.reviewedCount.textContent = String(reviewed);
+    els.reviewSummary.textContent = `本次复习 ${reviewed} 张 · 记住 ${remembered} 张`;
 
-    const knownCount = state.cards.length - missed.length;
-    const accuracy = state.cards.length
-      ? Math.round((knownCount / state.cards.length) * 100)
-      : 0;
-
-    els.resultRate.textContent = String(accuracy);
-    els.resultSummary.textContent = `记住 ${knownCount} 张 / 没记住 ${missed.length} 张`;
-
-    els.resultMissedList.textContent = '';
-
-    missed.slice(0, 8).forEach(({ card, index }) => {
-      const li = document.createElement('li');
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'missed-item';
-
-      const front = document.createElement('span');
-      front.className = 'missed-front';
-      front.textContent = card.front;
-
-      const label = document.createElement('span');
-      label.className = 'missed-index';
-      label.textContent = `第 ${index + 1} 张`;
-
-      btn.append(front, label);
-      btn.addEventListener('click', () => jumpToCard(index));
-      li.append(btn);
-      els.resultMissedList.append(li);
-    });
-
-    els.resultMissed.hidden = missed.length === 0;
-    els.resultMore.hidden = missed.length <= 8;
-    els.resultMore.textContent = missed.length > 8 ? `还有 ${missed.length - 8} 条` : '';
+    const nextDue = getNextDue();
+    els.nextDueText.textContent =
+      nextDue === null ? '下次到期：暂无' : `下次到期：${formatNextDue(nextDue)}`;
   }
 
   function render() {
     const total = state.cards.length;
     const hasCards = total > 0;
-    const showResults = state.resultOpen && isQuizComplete();
+    const inReview = state.mode === 'review';
+    const noDue = inReview && !state.reviewDone && state.reviewQueue.length === 0;
+    const showReviewPanel = inReview && state.reviewDone;
 
     renderDeckBar();
 
     els.cardCount.textContent = `${total} 张卡片`;
-    els.progressLabel.textContent = hasCards
-      ? `${showResults ? total : state.index + 1} / ${total}`
-      : '0 / 0';
-    els.progressBar.style.width = hasCards
-      ? `${(showResults ? 1 : (state.index + 1) / total) * 100}%`
-      : '0%';
+
+    let progressText = '0 / 0';
+    let progressWidth = 0;
+
+    if (hasCards) {
+      if (showReviewPanel) {
+        progressText = `${state.reviewQueue.length} / ${state.reviewQueue.length}`;
+        progressWidth = 1;
+      } else if (noDue) {
+        progressText = '0 / 0';
+        progressWidth = 0;
+      } else if (inReview) {
+        progressText = `${state.reviewPos + 1} / ${state.reviewQueue.length}`;
+        progressWidth = (state.reviewPos + 1) / state.reviewQueue.length;
+      } else {
+        progressText = `${state.index + 1} / ${total}`;
+        progressWidth = (state.index + 1) / total;
+      }
+    }
+
+    els.progressLabel.textContent = progressText;
+    els.progressBar.style.width = `${progressWidth * 100}%`;
 
     els.modeBrowse.classList.toggle('is-active', state.mode === 'browse');
-    els.modeQuiz.classList.toggle('is-active', state.mode === 'quiz');
+    els.modeQuiz.classList.toggle('is-active', inReview);
     els.modeBrowse.setAttribute('aria-pressed', String(state.mode === 'browse'));
-    els.modeQuiz.setAttribute('aria-pressed', String(state.mode === 'quiz'));
+    els.modeQuiz.setAttribute('aria-pressed', String(inReview));
 
-    els.card.hidden = !hasCards || showResults;
-    els.empty.hidden = hasCards;
-    els.resultPanel.hidden = !showResults;
-    els.quizBar.hidden = state.mode !== 'quiz' || !hasCards || showResults;
-    els.navBar.hidden = showResults;
+    els.dueBadge.hidden = !inReview;
+    els.dueBadge.textContent = `今日待复习 ${countDueCards()} 张`;
 
-    if (!showResults && hasCards) {
-      const card = state.cards[state.index];
+    els.card.hidden = !hasCards || showReviewPanel || noDue;
+    els.empty.hidden = hasCards || noDue;
+    els.reviewEmpty.hidden = !noDue;
+    els.resultPanel.hidden = !showReviewPanel;
+    els.quizBar.hidden = !inReview || !hasCards || showReviewPanel || noDue;
+    els.navBar.hidden = showReviewPanel || noDue;
+
+    if (!showReviewPanel && !noDue && hasCards) {
+      const card = inReview ? getReviewCard() || state.cards[state.index] : state.cards[state.index];
       els.frontText.textContent = card.front;
       els.backText.textContent = card.back || '（这张卡没有背面）';
       els.card.classList.toggle('flipped', state.flipped);
-    } else if (!hasCards) {
+
+      const dueLabel = getDueLabel(card);
+      els.cardDueFront.textContent = dueLabel;
+      els.cardDueBack.textContent = dueLabel;
+      els.cardDueFront.hidden = inReview;
+      els.cardDueBack.hidden = inReview;
+    } else {
       els.card.classList.remove('flipped');
       els.frontText.textContent = '';
       els.backText.textContent = '';
+      els.cardDueFront.hidden = true;
+      els.cardDueBack.hidden = true;
     }
 
-    const awaitingAnswer = !showResults && state.mode === 'quiz' && !state.flipped;
+    const awaitingAnswer = inReview && !state.flipped && !showReviewPanel && !noDue;
     els.quizHint.hidden = !awaitingAnswer;
     els.quizActions.hidden =
-      !hasCards || showResults || state.mode !== 'quiz' || awaitingAnswer;
+      !inReview || !hasCards || showReviewPanel || noDue || awaitingAnswer;
 
-    els.btnPrev.disabled = !hasCards || showResults;
-    els.btnNext.disabled = !hasCards || showResults;
-    els.btnFlip.disabled = !hasCards || showResults;
+    const reviewed = Object.keys(state.reviewRatings).length;
+    els.quizStat.textContent = `已复习 ${reviewed} / ${state.reviewQueue.length}`;
+
+    els.btnPrev.disabled = !hasCards || showReviewPanel || noDue;
+    els.btnNext.disabled = !hasCards || showReviewPanel || noDue;
+    els.btnFlip.disabled = !hasCards || showReviewPanel || noDue;
     els.btnExport.disabled = !hasCards;
-    els.btnExportOne.disabled = !hasCards || showResults;
+    els.btnExportOne.disabled = !hasCards || showReviewPanel || noDue;
 
-    const { known, total: rated, rate } = getQuizStats();
-    els.quizStat.textContent = rated ? `正确率 ${rate}% · 记住 ${known}/${rated}` : '正确率 --';
-
-    if (showResults) renderResults();
+    if (showReviewPanel) renderReviewPanel();
   }
 
   /* ---------- 交互 ---------- */
@@ -663,91 +729,97 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
   }
 
   function flip() {
-    if (!state.cards.length || state.resultOpen) return;
+    if (!state.cards.length || state.reviewDone) return;
+    if (state.mode === 'review' && state.reviewQueue.length === 0) return;
+
     state.flipped = !state.flipped;
     els.card.classList.toggle('flipped', state.flipped);
 
-    const awaitingAnswer = state.mode === 'quiz' && !state.flipped;
+    const awaitingAnswer = state.mode === 'review' && !state.flipped;
     els.quizHint.hidden = !awaitingAnswer;
-    els.quizActions.hidden = state.mode !== 'quiz' || awaitingAnswer;
+    els.quizActions.hidden = state.mode !== 'review' || awaitingAnswer;
   }
 
   function go(delta) {
-    if (!state.cards.length || state.resultOpen) return;
-    const total = state.cards.length;
-    state.index = (state.index + delta + total) % total;
-    state.flipped = false;
-    render();
-    save();
-  }
+    if (!state.cards.length || state.reviewDone) return;
 
-  function nextUnratedIndex(from) {
-    const total = state.cards.length;
+    if (state.mode === 'review') {
+      if (!state.reviewQueue.length) return;
+      const total = state.reviewQueue.length;
+      state.reviewPos = (state.reviewPos + delta + total) % total;
 
-    for (let step = 1; step <= total; step += 1) {
-      const index = (from + step) % total;
-      const id = state.cards[index].id;
-      if (state.results[id] !== 'known' && state.results[id] !== 'unknown') {
-        return index;
-      }
+      const id = state.reviewQueue[state.reviewPos];
+      const cardIndex = state.cards.findIndex((card) => card.id === id);
+      if (cardIndex > -1) state.index = cardIndex;
+    } else {
+      const total = state.cards.length;
+      state.index = (state.index + delta + total) % total;
     }
 
-    return (from + 1) % total;
+    state.flipped = false;
+    render();
   }
 
-  function rate(value) {
-    if (!state.cards.length) return;
-    const card = state.cards[state.index];
-    state.results[card.id] = value;
-    state.flipped = false;
+  function rateReview(quality) {
+    if (state.mode !== 'review' || state.reviewDone) return;
 
-    if (isQuizComplete()) {
-      state.resultOpen = true;
-      state.index = 0;
+    const card = getReviewCard();
+    if (!card) return;
+
+    card.srs = schedule(card.srs || defaultSrs(), quality);
+
+    const deck = getActiveDeck();
+    if (deck) deck.updatedAt = Date.now();
+
+    state.reviewRatings[card.id] = quality;
+    state.flipped = false;
+    save(); // 每次评级立即保存
+
+    if (Object.keys(state.reviewRatings).length >= state.reviewQueue.length) {
+      state.reviewDone = true;
       render();
-      save();
       return;
     }
 
-    state.index = nextUnratedIndex(state.index);
+    // 跳到下一张还没复习的到期卡
+    const total = state.reviewQueue.length;
+    for (let step = 1; step <= total; step += 1) {
+      const pos = (state.reviewPos + step) % total;
+      const id = state.reviewQueue[pos];
+      if (!Object.prototype.hasOwnProperty.call(state.reviewRatings, id)) {
+        state.reviewPos = pos;
+        const cardIndex = state.cards.findIndex((item) => item.id === id);
+        if (cardIndex > -1) state.index = cardIndex;
+        break;
+      }
+    }
+
     render();
-    save();
   }
 
-  function jumpToCard(index) {
-    if (!state.cards.length) return;
-    state.resultOpen = false;
-    state.index = clamp(index, 0, state.cards.length - 1);
-    state.flipped = true;
+  function restartReview() {
+    resetReviewState();
+    startReview();
     render();
-    save();
-  }
-
-  function restartQuiz() {
-    state.results = {};
-    state.resultOpen = false;
-    state.index = 0;
-    state.flipped = false;
-    state.mode = 'quiz';
-    render();
-    save();
-    toast('重新开始自测');
   }
 
   function backToBrowse() {
     state.mode = 'browse';
-    state.resultOpen = false;
     state.flipped = false;
+    resetReviewState();
     render();
-    save();
   }
 
   function setMode(mode) {
-    state.mode = mode === 'quiz' ? 'quiz' : 'browse';
-    state.resultOpen = false;
-    state.flipped = false;
+    if (mode === 'review') {
+      startReview();
+    } else {
+      state.mode = 'browse';
+      state.flipped = false;
+      resetReviewState();
+    }
+
     render();
-    save();
   }
 
   function generate() {
@@ -784,8 +856,12 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     state.cards = deck.cards;
     state.index = 0;
     state.flipped = false;
-    state.results = {};
-    state.resultOpen = false;
+
+    if (state.mode === 'review') {
+      startReview();
+    } else {
+      resetReviewState();
+    }
 
     render();
     save();
@@ -960,7 +1036,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
   }
 
   function exportOne() {
-    if (!state.cards.length || state.resultOpen) return;
+    if (!state.cards.length || state.reviewDone) return;
 
     const card = state.cards[state.index];
     const width = 750;
@@ -1062,7 +1138,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
   els.btnEmptySample.addEventListener('click', useSample);
   els.btnExport.addEventListener('click', exportPng);
   els.btnExportOne.addEventListener('click', exportOne);
-  els.btnRestartQuiz.addEventListener('click', restartQuiz);
+  els.btnRestartQuiz.addEventListener('click', restartReview);
   els.btnBackBrowse.addEventListener('click', backToBrowse);
 
   els.themeButtons.forEach((btn) => {
@@ -1112,7 +1188,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
   });
 
   els.modeBrowse.addEventListener('click', () => setMode('browse'));
-  els.modeQuiz.addEventListener('click', () => setMode('quiz'));
+  els.modeQuiz.addEventListener('click', () => setMode('review'));
 
   els.card.addEventListener('click', flip);
   els.card.addEventListener('keydown', (event) => {
@@ -1125,8 +1201,10 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
   els.btnFlip.addEventListener('click', flip);
   els.btnPrev.addEventListener('click', () => go(-1));
   els.btnNext.addEventListener('click', () => go(1));
-  els.btnKnown.addEventListener('click', () => rate('known'));
-  els.btnUnknown.addEventListener('click', () => rate('unknown'));
+  els.btnAgain.addEventListener('click', () => rateReview(0));
+  els.btnHard.addEventListener('click', () => rateReview(3));
+  els.btnGood.addEventListener('click', () => rateReview(4));
+  els.btnEasy.addEventListener('click', () => rateReview(5));
 
   document.addEventListener('keydown', (event) => {
     const tag = (event.target.tagName || '').toLowerCase();
@@ -1136,7 +1214,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     }
     if (tag === 'textarea' || tag === 'input') return;
     if (tag === 'button' && (event.key === ' ' || event.key === 'Enter')) return;
-    if (!state.cards.length || state.resultOpen) return;
+    if (!state.cards.length || state.reviewDone) return;
 
     if (event.key === 'ArrowLeft') {
       event.preventDefault();

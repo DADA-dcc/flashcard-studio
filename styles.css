@@ -52,6 +52,9 @@
   --red: #b4482f;
   --red-soft: #fbede8;
   --red-border: #f0c8bc;
+  --amber: #9a6414;
+  --amber-soft: #fdf3e3;
+  --amber-border: #ecd7b0;
   --radius-lg: 24px;
   --radius-md: 16px;
   --font: "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
@@ -111,6 +114,9 @@
   --red: #a8482f;
   --red-soft: #f8ece6;
   --red-border: #e8c8bb;
+  --amber: #8a5a16;
+  --amber-soft: #f7eeda;
+  --amber-border: #e4d2ab;
 }
 
 :root[data-theme="night"] {
@@ -168,6 +174,9 @@
   --red: #ff9a83;
   --red-soft: #3a211d;
   --red-border: #67382e;
+  --amber: #f3bc6a;
+  --amber-soft: #3a2c17;
+  --amber-border: #64492a;
 }
 
 * {
@@ -661,6 +670,23 @@ textarea::placeholder {
   flex-wrap: wrap;
 }
 
+.due-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent-text);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.due-badge[hidden] {
+  display: none;
+}
+
 .seg {
   display: inline-flex;
   padding: 3px;
@@ -768,6 +794,25 @@ textarea::placeholder {
   color: var(--faint);
 }
 
+.card-due {
+  position: absolute;
+  top: 22px;
+  right: 26px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.card-due[hidden] {
+  display: none;
+}
+
+.face-back .card-due {
+  color: var(--back-tag);
+}
+
 .face-back .face-tag {
   color: var(--back-tag);
 }
@@ -849,7 +894,7 @@ textarea::placeholder {
   box-shadow: var(--empty-shadow);
 }
 
-/* 自测结算面板 */
+/* 复习完成面板 */
 .result-panel {
   width: min(100%, 620px);
   max-height: 420px;
@@ -909,6 +954,13 @@ textarea::placeholder {
   font-weight: 600;
   color: var(--muted);
   white-space: nowrap;
+}
+
+.next-due {
+  margin: -4px 0 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
 }
 
 .result-missed {
@@ -991,7 +1043,7 @@ textarea::placeholder {
   flex: 1;
 }
 
-/* 自测栏 */
+/* 复习栏 */
 .quiz-bar {
   display: flex;
   align-items: center;
@@ -1028,32 +1080,52 @@ textarea::placeholder {
 
 .quiz-actions {
   display: flex;
-  gap: 10px;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .btn-rate {
-  padding: 9px 18px;
+  flex: 1 1 auto;
+  padding: 9px 16px;
   border-radius: 10px;
   background: var(--surface-strong);
   border: 1px solid transparent;
 }
 
-.btn-rate.known {
-  border-color: var(--green-border);
-  color: var(--green);
-}
-
-.btn-rate.known:hover {
-  background: var(--green-soft);
-}
-
-.btn-rate.unknown {
+.btn-rate.again {
   border-color: var(--red-border);
   color: var(--red);
 }
 
-.btn-rate.unknown:hover {
+.btn-rate.again:hover {
   background: var(--red-soft);
+}
+
+.btn-rate.hard {
+  border-color: var(--amber-border);
+  color: var(--amber);
+}
+
+.btn-rate.hard:hover {
+  background: var(--amber-soft);
+}
+
+.btn-rate.good {
+  border-color: var(--green-border);
+  color: var(--green);
+}
+
+.btn-rate.good:hover {
+  background: var(--green-soft);
+}
+
+.btn-rate.easy {
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+
+.btn-rate.easy:hover {
+  background: var(--accent-soft);
 }
 
 /* 翻页 */
