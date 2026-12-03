@@ -99,6 +99,7 @@
           <div class="toolbar-right">
             <span id="dueBadge" class="due-badge" hidden>今日待复习 0 张</span>
             <button id="btnExportOne" class="btn btn-ghost btn-small" type="button">导出这张</button>
+            <button id="btnDashboard" class="btn btn-ghost btn-small" type="button">看板</button>
             <div class="seg" role="group" aria-label="模式">
               <button id="modeBrowse" class="seg-btn is-active" type="button" aria-pressed="true">浏览</button>
               <button id="modeQuiz" class="seg-btn" type="button" aria-pressed="false">复习</button>
@@ -186,6 +187,37 @@
     </main>
 
     <footer class="footer">纯前端 · 数据只保存在这台设备的浏览器里</footer>
+  </div>
+
+  <div id="dashboardModal" class="dashboard-modal" hidden>
+    <div id="dashboardBackdrop" class="dashboard-backdrop"></div>
+    <section class="dashboard-panel" role="dialog" aria-modal="true" aria-labelledby="dashboardTitle">
+      <div class="dashboard-head">
+        <div>
+          <span class="dashboard-kicker">当前卡组</span>
+          <h2 id="dashboardTitle">数据看板</h2>
+          <p id="dashboardDeckName" class="dashboard-deck-name"></p>
+        </div>
+        <button id="btnCloseDashboard" class="btn btn-ghost btn-small" type="button">关闭</button>
+      </div>
+
+      <div id="dashboardStats" class="dashboard-stats"></div>
+      <div id="dashboardSubstats" class="dashboard-substats"></div>
+
+      <div class="dashboard-section">
+        <h3>未来 7 天到期</h3>
+        <div id="dashboardChart" class="dashboard-chart"></div>
+      </div>
+
+      <div class="dashboard-section">
+        <div class="dashboard-mastery-head">
+          <h3>掌握度</h3>
+          <span id="dashboardMasteryValue" class="dashboard-mastery-value">0%</span>
+        </div>
+        <div class="mastery-track"><div id="dashboardMasteryBar" class="mastery-bar"></div></div>
+        <p id="dashboardMasteryHint" class="dashboard-hint">已掌握 0 / 共 0 张</p>
+      </div>
+    </section>
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>

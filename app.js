@@ -28,6 +28,17 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     btnExportJson: $('btnExportJson'),
     btnImportJson: $('btnImportJson'),
     importFile: $('importFile'),
+    btnDashboard: $('btnDashboard'),
+    dashboardModal: $('dashboardModal'),
+    dashboardBackdrop: $('dashboardBackdrop'),
+    btnCloseDashboard: $('btnCloseDashboard'),
+    dashboardDeckName: $('dashboardDeckName'),
+    dashboardStats: $('dashboardStats'),
+    dashboardSubstats: $('dashboardSubstats'),
+    dashboardChart: $('dashboardChart'),
+    dashboardMasteryValue: $('dashboardMasteryValue'),
+    dashboardMasteryBar: $('dashboardMasteryBar'),
+    dashboardMasteryHint: $('dashboardMasteryHint'),
     btnClear: $('btnClear'),
     themeButtons: Array.from(document.querySelectorAll('.theme-btn')),
     card: $('card'),
@@ -786,6 +797,135 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     toast('已移除图片');
   }
 
+  function getDashboardStats(cards, now) {
+    const total = cards.length;
+    const dueToday = cards.filter(
+      (card) => !card.srs || card.srs.due == null || card.srs.due <= now
+    ).length;
+    const mastered = cards.filter((card) => card.srs && card.srs.reps >= 3).length;
+    const learning = cards.filter(
+      (card) => card.srs && card.srs.reps >= 1 && card.srs.reps < 3
+    ).length;
+    const notStarted = cards.filter(
+      (card) => !card.srs || (card.srs.reps === 0 && card.srs.due == null)
+    ).length;
+
+    const efTotal = cards.reduce((sum, card) => {
+      const value = card.srs ? Number(card.srs.ef) : NaN;
+      return sum + (Number.isFinite(value) ? value : 2.5);
+    }, 0);
+    const avgEF = total ? efTotal / total : 0;
+
+    const dueBuckets = [0, 0, 0, 0, 0, 0, 0];
+
+    cards.forEach((card) => {
+      const due = card.srs ? card.srs.due : null;
+      if (typeof due !== 'number' || !Number.isFinite(due)) return;
+
+      for (let day = 1; day <= 7; day += 1) {
+        const start = now + (day - 1) * DAY_MS;
+        const end = now + day * DAY_MS;
+        if (due >= start && due < end) {
+          dueBuckets[day - 1] += 1;
+          break;
+        }
+      }
+    });
+
+    return { total, dueToday, mastered, learning, notStarted, avgEF, dueBuckets };
+  }
+
+  function renderDashboardStats(stats) {
+    els.dashboardStats.textContent = '';
+    els.dashboardSubstats.textContent = '';
+
+    const items = [
+      ['总卡片', String(stats.total)],
+      ['今日待复习', String(stats.dueToday)],
+      ['已掌握', String(stats.mastered)],
+      ['平均 EF', stats.avgEF.toFixed(2)],
+    ];
+
+    items.forEach(([label, value]) => {
+      const card = document.createElement('div');
+      card.className = 'stat-card';
+
+      const valueEl = document.createElement('span');
+      valueEl.className = 'stat-value';
+      valueEl.textContent = value;
+
+      const labelEl = document.createElement('span');
+      labelEl.className = 'stat-label';
+      labelEl.textContent = label;
+
+      card.append(valueEl, labelEl);
+      els.dashboardStats.append(card);
+    });
+
+    [
+      ['学习中', stats.learning],
+      ['未开始', stats.notStarted],
+    ].forEach(([label, value]) => {
+      const item = document.createElement('span');
+      item.textContent = `${label} `;
+
+      const valueEl = document.createElement('strong');
+      valueEl.textContent = String(value);
+      item.append(valueEl);
+      els.dashboardSubstats.append(item);
+    });
+  }
+
+  function renderDashboardChart(buckets) {
+    els.dashboardChart.textContent = '';
+    const max = buckets.reduce((largest, count) => Math.max(largest, count), 0);
+
+    buckets.forEach((count, index) => {
+      const col = document.createElement('div');
+      col.className = 'chart-col';
+
+      const valueEl = document.createElement('span');
+      valueEl.className = 'chart-value';
+      valueEl.textContent = String(count);
+
+      const track = document.createElement('div');
+      track.className = 'chart-track';
+
+      const bar = document.createElement('div');
+      bar.className = 'chart-bar';
+      bar.style.height = max > 0 ? `${(count / max) * 100}%` : '0%';
+      track.append(bar);
+
+      const label = document.createElement('span');
+      label.className = 'chart-label';
+      label.textContent = `${index + 1}天`;
+
+      col.append(valueEl, track, label);
+      els.dashboardChart.append(col);
+    });
+  }
+
+  function openDashboard() {
+    setDeckListOpen(false);
+
+    const stats = getDashboardStats(state.cards, Date.now());
+    const deck = getActiveDeck();
+    const percent = stats.total ? Math.round((stats.mastered / stats.total) * 100) : 0;
+
+    els.dashboardDeckName.textContent = deck ? deck.name : '';
+    renderDashboardStats(stats);
+    renderDashboardChart(stats.dueBuckets);
+
+    els.dashboardMasteryValue.textContent = `${percent}%`;
+    els.dashboardMasteryBar.style.width = `${percent}%`;
+    els.dashboardMasteryHint.textContent = `已掌握 ${stats.mastered} / 共 ${stats.total} 张`;
+    els.dashboardModal.hidden = false;
+  }
+
+  function closeDashboard() {
+    els.dashboardModal.hidden = true;
+  }
+
   function renderReviewPanel() {
     const reviewed = Object.keys(state.reviewRatings).length;
     const remembered = Object.values(state.reviewRatings).filter(
@@ -1522,6 +1662,9 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     importJsonFile(file);
     els.importFile.value = '';
   });
+  els.btnDashboard.addEventListener('click', openDashboard);
+  els.btnCloseDashboard.addEventListener('click', closeDashboard);
+  els.dashboardBackdrop.addEventListener('click', closeDashboard);
   els.btnRestartQuiz.addEventListener('click', restartReview);
   els.btnBackBrowse.addEventListener('click', backToBrowse);
 
@@ -1621,6 +1764,11 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
   els.btnEasy.addEventListener('click', () => rateReview(5));
 
   document.addEventListener('keydown', (event) => {
+    if (!els.dashboardModal.hidden) {
+      if (event.key === 'Escape') closeDashboard();
+      return;
+    }
+
     const tag = (event.target.tagName || '').toLowerCase();
     if (event.key === 'Escape' && deckListOpen) {
       setDeckListOpen(false);
