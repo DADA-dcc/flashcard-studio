@@ -112,12 +112,14 @@
               <div class="face face-front">
                 <span class="face-tag">题目</span>
                 <span id="cardDueFront" class="card-due" hidden></span>
+                <div id="frontImageWrap" class="card-image-wrap" hidden></div>
                 <div id="frontText" class="face-text"></div>
                 <span class="flip-hint">点击翻面</span>
               </div>
               <div class="face face-back">
                 <span class="face-tag">答案</span>
                 <span id="cardDueBack" class="card-due" hidden></span>
+                <div id="backImageWrap" class="card-image-wrap" hidden></div>
                 <div id="backText" class="face-text"></div>
                 <span class="flip-hint">点击回到题目</span>
               </div>
@@ -164,6 +166,15 @@
             <button id="btnGood" class="btn btn-rate good" type="button">记得</button>
             <button id="btnEasy" class="btn btn-rate easy" type="button">简单</button>
           </div>
+        </div>
+
+        <div id="imageTools" class="image-tools">
+          <span class="image-tools-label">图片</span>
+          <button id="btnFrontImage" class="btn btn-ghost btn-small" type="button">正面加图片</button>
+          <button id="btnBackImage" class="btn btn-ghost btn-small" type="button">背面加图片</button>
+          <span class="image-hint">也可以直接粘贴图片</span>
+          <input id="frontImageFile" type="file" accept="image/*" hidden />
+          <input id="backImageFile" type="file" accept="image/*" hidden />
         </div>
 
         <div id="navBar" class="nav-bar">

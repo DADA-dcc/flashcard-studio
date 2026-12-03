@@ -1129,6 +1129,78 @@ textarea::placeholder {
 }
 
 /* 翻页 */
+.card-image-wrap {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+}
+
+.card-image-wrap[hidden] {
+  display: none;
+}
+
+.card-image-frame {
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+  max-height: 140px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: rgba(20, 20, 20, 0.06);
+}
+
+.card-image {
+  display: block;
+  max-width: 100%;
+  max-height: 140px;
+  object-fit: contain;
+  border-radius: 12px;
+}
+
+.image-remove {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.72);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.image-remove:hover {
+  background: rgba(15, 23, 42, 0.9);
+}
+
+.image-tools {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+.image-tools[hidden] {
+  display: none;
+}
+
+.image-tools-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--faint);
+}
+
+.image-hint {
+  font-size: 11px;
+  color: var(--faint);
+}
+
 .nav-bar {
   display: flex;
   align-items: center;

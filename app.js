@@ -33,6 +33,13 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     card: $('card'),
     frontText: $('frontText'),
     backText: $('backText'),
+    frontImageWrap: $('frontImageWrap'),
+    backImageWrap: $('backImageWrap'),
+    btnFrontImage: $('btnFrontImage'),
+    btnBackImage: $('btnBackImage'),
+    frontImageFile: $('frontImageFile'),
+    backImageFile: $('backImageFile'),
+    imageTools: $('imageTools'),
     empty: $('empty'),
     resultPanel: $('resultPanel'),
     reviewedCount: $('reviewedCount'),
@@ -89,6 +96,9 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
   let toastTimer = 0;
   let saveTimer = 0;
   let deckListOpen = false;
+
+  const frontImageView = createCardImageView('frontImageWrap', 'front');
+  const backImageView = createCardImageView('backImageWrap', 'back');
 
   /* ---------- 笔记切分 ---------- */
 
@@ -292,6 +302,10 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     };
   }
 
+  function normalizeImage(value) {
+    return typeof value === 'string' && value.indexOf('data:image/') === 0 ? value : null;
+  }
+
   function normalizeCard(card) {
     if (!card || typeof card.front !== 'string' || typeof card.back !== 'string') return null;
 
@@ -300,6 +314,8 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
       front: card.front,
       back: card.back,
       srs: normalizeSrs(card.srs),
+      frontImage: normalizeImage(card.frontImage),
+      backImage: normalizeImage(card.backImage),
     };
   }
 
@@ -624,6 +640,152 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     activateDeck(nextDeck.id, '已删除卡组');
   }
 
+  function createCardImageView(wrapId, side) {
+    const wrap = $(wrapId);
+    const frame = document.createElement('div');
+    frame.className = 'card-image-frame';
+
+    const img = document.createElement('img');
+    img.className = 'card-image';
+    img.alt = side === 'front' ? '正面图片' : '背面图片';
+    img.decoding = 'async';
+
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'image-remove';
+    remove.textContent = '移除';
+    remove.addEventListener('click', (event) => {
+      event.stopPropagation();
+      removeCardImage(side);
+    });
+
+    frame.append(img, remove);
+    wrap.append(frame);
+    return { wrap, img };
+  }
+
+  function setCardImage(view, src) {
+    if (src) {
+      if (view.img.getAttribute('src') !== src) view.img.src = src;
+      view.wrap.hidden = false;
+    } else {
+      view.img.removeAttribute('src');
+      view.wrap.hidden = true;
+    }
+  }
+
+  function getCurrentCard() {
+    if (!state.cards.length) return null;
+    if (state.mode === 'review' && (state.reviewDone || state.reviewQueue.length === 0)) {
+      return null;
+    }
+    return state.cards[state.index] || null;
+  }
+
+  function readFileAsDataURL(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('read failed'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function loadImage(src) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('image failed'));
+      img.src = src;
+    });
+  }
+
+  function dataUrlBytes(dataUrl) {
+    const base64 = String(dataUrl).split(',')[1] || '';
+    const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+    return Math.floor((base64.length * 3) / 4) - padding;
+  }
+
+  async function compressImage(file) {
+    if (!file || (file.type && !file.type.startsWith('image/'))) {
+      toast('请选择图片文件');
+      return null;
+    }
+
+    try {
+      const source = await readFileAsDataURL(file);
+      const img = await loadImage(source);
+      const naturalWidth = img.naturalWidth || img.width;
+      const naturalHeight = img.naturalHeight || img.height;
+      if (!naturalWidth || !naturalHeight) throw new Error('bad image size');
+
+      const maxSide = Math.max(naturalWidth, naturalHeight);
+      const scale = maxSide > 800 ? 800 / maxSide : 1;
+      const width = Math.max(1, Math.round(naturalWidth * scale));
+      const height = Math.max(1, Math.round(naturalHeight * scale));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('no canvas context');
+
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, width, height);
+      ctx.drawImage(img, 0, 0, width, height);
+
+      let output = canvas.toDataURL('image/jpeg', 0.8);
+      if (dataUrlBytes(output) > 300 * 1024) {
+        output = canvas.toDataURL('image/jpeg', 0.6);
+      }
+      if (dataUrlBytes(output) > 300 * 1024) {
+        toast('图片太大，建议先裁剪');
+        return null;
+      }
+
+      return output;
+    } catch (err) {
+      toast('图片读取失败');
+      return null;
+    }
+  }
+
+  async function applyImageFile(file, side) {
+    const card = getCurrentCard();
+    if (!card) {
+      toast('先选中一张卡片');
+      return;
+    }
+
+    const dataUrl = await compressImage(file);
+    if (!dataUrl) return;
+
+    if (side === 'front') card.frontImage = dataUrl;
+    else card.backImage = dataUrl;
+
+    const deck = getActiveDeck();
+    if (deck) deck.updatedAt = Date.now();
+
+    render();
+    save();
+    toast(`已添加${side === 'front' ? '正面' : '背面'}图片`);
+  }
+
+  function removeCardImage(side) {
+    const card = getCurrentCard();
+    if (!card) return;
+
+    if (side === 'front') card.frontImage = null;
+    else card.backImage = null;
+
+    const deck = getActiveDeck();
+    if (deck) deck.updatedAt = Date.now();
+
+    render();
+    save();
+    toast('已移除图片');
+  }
+
   function renderReviewPanel() {
     const reviewed = Object.keys(state.reviewRatings).length;
     const remembered = Object.values(state.reviewRatings).filter(
@@ -697,13 +859,20 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
       els.cardDueBack.textContent = dueLabel;
       els.cardDueFront.hidden = inReview;
       els.cardDueBack.hidden = inReview;
+
+      setCardImage(frontImageView, card.frontImage);
+      setCardImage(backImageView, card.backImage);
     } else {
       els.card.classList.remove('flipped');
       els.frontText.textContent = '';
       els.backText.textContent = '';
       els.cardDueFront.hidden = true;
       els.cardDueBack.hidden = true;
+      setCardImage(frontImageView, null);
+      setCardImage(backImageView, null);
     }
+
+    els.imageTools.hidden = !hasCards || showReviewPanel || noDue;
 
     const awaitingAnswer = inReview && !state.flipped && !showReviewPanel && !noDue;
     els.quizHint.hidden = !awaitingAnswer;
@@ -850,6 +1019,8 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
         front: card.front,
         back: card.back,
         srs: defaultSrs(),
+        frontImage: null,
+        backImage: null,
       });
       added += 1;
     });
@@ -984,6 +1155,8 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
           front: card.front,
           back: card.back,
           srs: normalizeSrs(card.srs),
+          frontImage: card.frontImage || null,
+          backImage: card.backImage || null,
         })),
       })),
       theme: state.theme,
@@ -1077,6 +1250,8 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
           front: card.front,
           back: typeof card.back === 'string' ? card.back : '',
           srs: importSrs(card.srs),
+          frontImage: normalizeImage(card.frontImage),
+          backImage: normalizeImage(card.backImage),
         });
       }
 
@@ -1189,10 +1364,43 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     downloadCanvas(canvas, `闪卡卡-${formatDate(new Date())}.png`, '已导出 PNG');
   }
 
-  function exportOne() {
+  function drawExportImage(ctx, img, x, y, maxWidth, maxHeight, radius) {
+    const width = img.naturalWidth || img.width;
+    const height = img.naturalHeight || img.height;
+    if (!width || !height) return;
+
+    const scale = Math.min(maxWidth / width, maxHeight / height);
+    const drawWidth = width * scale;
+    const drawHeight = height * scale;
+    const drawX = x + (maxWidth - drawWidth) / 2;
+    const drawY = y + (maxHeight - drawHeight) / 2;
+
+    ctx.save();
+    roundRect(ctx, x, y, maxWidth, maxHeight, radius);
+    ctx.clip();
+    ctx.fillStyle = '#f6f2e8';
+    ctx.fillRect(x, y, maxWidth, maxHeight);
+    ctx.drawImage(img, drawX, drawY, drawWidth, drawHeight);
+    ctx.restore();
+  }
+
+  async function exportOne() {
     if (!state.cards.length || state.reviewDone) return;
 
     const card = state.cards[state.index];
+    const imageSrc = card.frontImage || card.backImage || null;
+    let picture = null;
+
+    if (imageSrc) {
+      try {
+        picture = await loadImage(imageSrc);
+      } catch (err) {
+        toast('图片加载失败');
+        return;
+      }
+    }
+
+    const hasImage = Boolean(picture);
     const width = 750;
     const height = 1000;
     const canvas = document.createElement('canvas');
@@ -1236,15 +1444,23 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     ctx.font = `600 15px ${fontStack}`;
     ctx.fillText('闪卡卡 FlashCard Studio', left, 108);
 
+    if (hasImage) {
+      drawExportImage(ctx, picture, left, 140, contentW, 280, 20);
+    }
+
     // 正面：最多 6 行
+    const frontSize = hasImage ? 32 : 42;
+    const frontLineHeight = hasImage ? 42 : 62;
+    const frontTop = hasImage ? 452 : 200;
+    const frontSpace = hasImage ? 250 : 420;
+
     ctx.fillStyle = '#1b1a18';
-    ctx.font = `700 42px ${fontStack}`;
+    ctx.font = `700 ${frontSize}px ${fontStack}`;
     const frontLines = wrapText(ctx, card.front, contentW, 6);
-    const frontLineHeight = 62;
-    const frontTop = 200;
-    const frontSpace = 420;
     let frontY =
-      frontTop + Math.max(0, (frontSpace - frontLines.length * frontLineHeight) / 2) + 46;
+      frontTop +
+      Math.max(0, (frontSpace - frontLines.length * frontLineHeight) / 2) +
+      (hasImage ? 32 : 46);
 
     frontLines.forEach((line) => {
       ctx.fillText(line, left, frontY);
@@ -1252,7 +1468,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     });
 
     // 分隔线
-    const dividerY = 700;
+    const dividerY = hasImage ? 730 : 700;
     ctx.strokeStyle = '#ece6da';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
@@ -1261,14 +1477,18 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     ctx.stroke();
 
     // 背面：最多 4 行
+    const backSize = hasImage ? 21 : 23;
+    const backLineHeight = hasImage ? 32 : 36;
+    const backTop = hasImage ? 765 : 754;
+
     ctx.fillStyle = '#6f6a61';
-    ctx.font = `400 23px ${fontStack}`;
+    ctx.font = `400 ${backSize}px ${fontStack}`;
     const backLines = wrapText(ctx, card.back || '（没有背面内容）', contentW, 4);
-    let backY = 754;
+    let backY = backTop;
 
     backLines.forEach((line) => {
       ctx.fillText(line, left, backY);
-      backY += 36;
+      backY += backLineHeight;
     });
 
     // 右下角进度
@@ -1291,7 +1511,9 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
   els.btnSample.addEventListener('click', useSample);
   els.btnEmptySample.addEventListener('click', useSample);
   els.btnExport.addEventListener('click', exportPng);
-  els.btnExportOne.addEventListener('click', exportOne);
+  els.btnExportOne.addEventListener('click', () => {
+    exportOne().catch(() => toast('导出失败，请重试'));
+  });
   els.btnExportJson.addEventListener('click', exportJson);
   els.btnImportJson.addEventListener('click', () => els.importFile.click());
   els.importFile.addEventListener('change', () => {
@@ -1302,6 +1524,36 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
   });
   els.btnRestartQuiz.addEventListener('click', restartReview);
   els.btnBackBrowse.addEventListener('click', backToBrowse);
+
+  els.btnFrontImage.addEventListener('click', () => els.frontImageFile.click());
+  els.btnBackImage.addEventListener('click', () => els.backImageFile.click());
+  els.frontImageFile.addEventListener('change', () => {
+    const file = els.frontImageFile.files && els.frontImageFile.files[0];
+    els.frontImageFile.value = '';
+    if (file) applyImageFile(file, 'front');
+  });
+  els.backImageFile.addEventListener('change', () => {
+    const file = els.backImageFile.files && els.backImageFile.files[0];
+    els.backImageFile.value = '';
+    if (file) applyImageFile(file, 'back');
+  });
+  document.addEventListener('paste', (event) => {
+    const items = event.clipboardData && event.clipboardData.items;
+    if (!items) return;
+
+    let imageFile = null;
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      if (item && item.type && item.type.indexOf('image/') === 0) {
+        imageFile = item.getAsFile();
+        break;
+      }
+    }
+
+    if (!imageFile || !getCurrentCard()) return;
+    event.preventDefault();
+    applyImageFile(imageFile, state.flipped ? 'back' : 'front');
+  });
 
   els.themeButtons.forEach((btn) => {
     btn.addEventListener('click', () => applyTheme(btn.dataset.theme, true));
