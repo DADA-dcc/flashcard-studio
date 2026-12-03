@@ -52,6 +52,14 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     btnFlip: $('btnFlip'),
     btnNext: $('btnNext'),
     navBar: $('navBar'),
+    btnNewDeck: $('btnNewDeck'),
+    btnRenameDeck: $('btnRenameDeck'),
+    btnDeleteDeck: $('btnDeleteDeck'),
+    deckBar: $('deckBar'),
+    deckToggle: $('deckToggle'),
+    deckName: $('deckName'),
+    deckCount: $('deckCount'),
+    deckList: $('deckList'),
     toast: $('toast'),
   };
 
@@ -64,15 +72,37 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     notes: '',
     theme: 'light',
     resultOpen: false,
+    decks: [],
+    activeDeckId: '',
   };
 
   let toastTimer = 0;
   let saveTimer = 0;
+  let deckListOpen = false;
 
   /* ---------- 笔记切分 ---------- */
 
   function uid() {
     return 'c' + Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
+  }
+
+  function newDeckId() {
+    return 'd' + Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
+  }
+
+  function defaultSrs() {
+    return { ef: 2.5, interval: 0, reps: 0, due: null, lastRating: null };
+  }
+
+  function makeDeck(name) {
+    const now = Date.now();
+    return {
+      id: newDeckId(),
+      name,
+      cards: [],
+      createdAt: now,
+      updatedAt: now,
+    };
   }
 
   function parseNotes(raw) {
@@ -193,15 +223,84 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
 
   /* ---------- 本地存储 ---------- */
 
+  function getActiveDeck() {
+    return state.decks.find((deck) => deck.id === state.activeDeckId) || state.decks[0] || null;
+  }
+
+  function syncActiveCards() {
+    const deck = getActiveDeck();
+    if (deck) {
+      state.activeDeckId = deck.id;
+      state.cards = deck.cards;
+    } else {
+      state.activeDeckId = '';
+      state.cards = [];
+    }
+  }
+
+  function ensureActiveDeck() {
+    let deck = getActiveDeck();
+    if (!deck) {
+      deck = makeDeck('默认卡组');
+      state.decks = [deck];
+    }
+    state.activeDeckId = deck.id;
+    state.cards = deck.cards;
+    return deck;
+  }
+
+  function normalizeSrs(srs) {
+    const base = defaultSrs();
+    if (!srs || typeof srs !== 'object') return base;
+
+    return {
+      ef: Number.isFinite(Number(srs.ef)) ? Number(srs.ef) : base.ef,
+      interval: Number.isFinite(Number(srs.interval)) ? Number(srs.interval) : base.interval,
+      reps: Number.isFinite(Number(srs.reps)) ? Number(srs.reps) : base.reps,
+      due: srs.due === undefined ? null : srs.due,
+      lastRating: srs.lastRating === undefined ? null : srs.lastRating,
+    };
+  }
+
+  function normalizeCard(card) {
+    if (!card || typeof card.front !== 'string' || typeof card.back !== 'string') return null;
+
+    return {
+      id: typeof card.id === 'string' && card.id ? card.id : uid(),
+      front: card.front,
+      back: card.back,
+      srs: normalizeSrs(card.srs),
+    };
+  }
+
+  function normalizeDeck(deck) {
+    if (!deck || typeof deck !== 'object') return null;
+
+    const cards = Array.isArray(deck.cards) ? deck.cards.map(normalizeCard).filter(Boolean) : [];
+    const createdAt = Number.isFinite(Number(deck.createdAt)) ? Number(deck.createdAt) : Date.now();
+    const updatedAt = Number.isFinite(Number(deck.updatedAt))
+      ? Number(deck.updatedAt)
+      : createdAt;
+
+    return {
+      id: typeof deck.id === 'string' && deck.id ? deck.id : newDeckId(),
+      name:
+        typeof deck.name === 'string' && deck.name.trim() ? deck.name.trim() : '未命名卡组',
+      cards,
+      createdAt,
+      updatedAt,
+    };
+  }
+
   function save() {
     try {
       localStorage.setItem(
         STORAGE_KEY,
         JSON.stringify({
-          cards: state.cards,
-          index: state.index,
-          mode: state.mode,
-          results: state.results,
+          version: 2,
+          activeDeckId: state.activeDeckId,
+          decks: state.decks,
+          theme: state.theme,
           notes: state.notes,
         })
       );
@@ -220,16 +319,38 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return false;
       const data = JSON.parse(raw);
-      if (!data || !Array.isArray(data.cards)) return false;
+      if (!data || typeof data !== 'object') return false;
 
-      state.cards = data.cards.filter(
-        (card) => card && typeof card.front === 'string' && typeof card.back === 'string'
-      ).map((card) => ({ id: card.id || uid(), front: card.front, back: card.back }));
-      state.index = clamp(Number(data.index) || 0, 0, Math.max(0, state.cards.length - 1));
-      state.mode = data.mode === 'quiz' ? 'quiz' : 'browse';
-      state.results = data.results && typeof data.results === 'object' ? data.results : {};
-      state.notes = typeof data.notes === 'string' ? data.notes : '';
-      return state.cards.length > 0;
+      // v2 结构
+      if (Array.isArray(data.decks)) {
+        state.decks = data.decks.map(normalizeDeck).filter(Boolean);
+        state.activeDeckId = typeof data.activeDeckId === 'string' ? data.activeDeckId : '';
+        ensureActiveDeck();
+        state.notes = typeof data.notes === 'string' ? data.notes : '';
+        state.theme = THEMES.includes(data.theme) ? data.theme : getSavedTheme();
+        return true;
+      }
+
+      // 旧结构迁移：有 cards、没有 decks
+      if (Array.isArray(data.cards)) {
+        const deck = makeDeck('默认卡组');
+        deck.cards = data.cards.map(normalizeCard).filter(Boolean);
+
+        state.decks = [deck];
+        state.activeDeckId = deck.id;
+        state.cards = deck.cards;
+        state.index = 0;
+        state.mode = 'browse';
+        state.results = {};
+        state.resultOpen = false;
+        state.notes = typeof data.notes === 'string' ? data.notes : '';
+        state.theme = getSavedTheme();
+
+        save(); // 迁移后立刻按 v2 保存
+        return true;
+      }
+
+      return false;
     } catch (err) {
       return false;
     }
@@ -285,6 +406,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
       } catch (err) {
         // 忽略隐私模式下的写入失败
       }
+      save();
     }
 
     renderThemePicker();
@@ -296,6 +418,141 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-pressed', String(active));
     });
+  }
+
+  function nextDeckName() {
+    let number = state.decks.length + 1;
+    const names = new Set(state.decks.map((deck) => deck.name));
+    while (names.has(`新卡组 ${number}`)) number += 1;
+    return `新卡组 ${number}`;
+  }
+
+  function renderDeckBar() {
+    const deck = getActiveDeck();
+    els.deckName.textContent = deck ? deck.name : '默认卡组';
+    els.deckCount.textContent = `(${deck ? deck.cards.length : 0})`;
+    if (deckListOpen) renderDeckList();
+  }
+
+  function renderDeckList() {
+    els.deckList.textContent = '';
+
+    state.decks.forEach((deck) => {
+      const li = document.createElement('li');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'deck-item' + (deck.id === state.activeDeckId ? ' is-active' : '');
+      btn.setAttribute('role', 'option');
+      btn.setAttribute('aria-selected', String(deck.id === state.activeDeckId));
+
+      const name = document.createElement('span');
+      name.className = 'deck-item-name';
+      name.textContent = deck.name;
+
+      const count = document.createElement('span');
+      count.className = 'deck-item-count';
+      count.textContent = `${deck.cards.length} 张`;
+
+      btn.append(name, count);
+      btn.addEventListener('click', () => switchDeck(deck.id));
+      li.append(btn);
+      els.deckList.append(li);
+    });
+  }
+
+  function setDeckListOpen(open) {
+    deckListOpen = Boolean(open);
+    els.deckList.hidden = !deckListOpen;
+    els.deckToggle.setAttribute('aria-expanded', String(deckListOpen));
+    els.deckToggle.classList.toggle('is-open', deckListOpen);
+    if (deckListOpen) renderDeckList();
+  }
+
+  function resetDeckView() {
+    state.index = 0;
+    state.flipped = false;
+    state.results = {};
+    state.resultOpen = false;
+  }
+
+  function activateDeck(id, message) {
+    state.activeDeckId = id;
+    syncActiveCards();
+    resetDeckView();
+    setDeckListOpen(false);
+    render();
+    save();
+    if (message) toast(message);
+  }
+
+  function switchDeck(id) {
+    if (id === state.activeDeckId) {
+      setDeckListOpen(false);
+      return;
+    }
+
+    const deck = state.decks.find((item) => item.id === id);
+    if (!deck) return;
+    activateDeck(id);
+  }
+
+  function createDeck() {
+    setDeckListOpen(false);
+    const suggested = nextDeckName();
+    const input = window.prompt('新卡组名称', suggested);
+    if (input === null) return;
+
+    const name = input.trim();
+    if (!name) {
+      toast('卡组名称不能为空');
+      return;
+    }
+
+    const deck = makeDeck(name);
+    state.decks.push(deck);
+    activateDeck(deck.id, `已创建卡组「${name}」`);
+  }
+
+  function renameDeck() {
+    setDeckListOpen(false);
+    const deck = getActiveDeck();
+    if (!deck) return;
+
+    const input = window.prompt('重命名卡组', deck.name);
+    if (input === null) return;
+
+    const name = input.trim();
+    if (!name) {
+      toast('卡组名称不能为空');
+      return;
+    }
+
+    deck.name = name;
+    deck.updatedAt = Date.now();
+    render();
+    save();
+    toast('已重命名卡组');
+  }
+
+  function deleteDeck() {
+    setDeckListOpen(false);
+    const deck = getActiveDeck();
+    if (!deck) return;
+
+    const ok = window.confirm(
+      `删除卡组「${deck.name}」？其中的 ${deck.cards.length} 张卡片也会一起删除。`
+    );
+    if (!ok) return;
+
+    const index = state.decks.findIndex((item) => item.id === deck.id);
+    if (index > -1) state.decks.splice(index, 1);
+
+    if (!state.decks.length) {
+      state.decks.push(makeDeck('默认卡组'));
+    }
+
+    const nextDeck = state.decks[Math.min(index, state.decks.length - 1)] || state.decks[0];
+    activateDeck(nextDeck.id, '已删除卡组');
   }
 
   function renderResults() {
@@ -346,6 +603,8 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     const total = state.cards.length;
     const hasCards = total > 0;
     const showResults = state.resultOpen && isQuizComplete();
+
+    renderDeckBar();
 
     els.cardCount.textContent = `${total} 张卡片`;
     els.progressLabel.textContent = hasCards
@@ -492,22 +751,45 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
   }
 
   function generate() {
-    const cards = parseNotes(els.notes.value);
-    if (!cards.length) {
+    const parsed = parseNotes(els.notes.value);
+    if (!parsed.length) {
       toast('没找到可用的卡片，检查一下格式');
       return;
     }
 
-    state.cards = cards;
+    const deck = ensureActiveDeck();
+    const seen = new Set(deck.cards.map((card) => `${card.front}\u0000${card.back}`));
+    let added = 0;
+    let skipped = 0;
+
+    parsed.forEach((card) => {
+      const key = `${card.front}\u0000${card.back}`;
+      if (seen.has(key)) {
+        skipped += 1;
+        return;
+      }
+
+      seen.add(key);
+      deck.cards.push({
+        id: uid(),
+        front: card.front,
+        back: card.back,
+        srs: defaultSrs(),
+      });
+      added += 1;
+    });
+
+    deck.updatedAt = Date.now();
+    state.notes = els.notes.value;
+    state.cards = deck.cards;
     state.index = 0;
     state.flipped = false;
     state.results = {};
     state.resultOpen = false;
-    state.notes = els.notes.value;
 
     render();
     save();
-    toast(`生成了 ${cards.length} 张卡片`);
+    toast(`新增 ${added} 张，跳过 ${skipped} 张重复`);
   }
 
   function useSample() {
@@ -787,24 +1069,40 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     btn.addEventListener('click', () => applyTheme(btn.dataset.theme, true));
   });
 
+  els.deckToggle.addEventListener('click', (event) => {
+    event.stopPropagation();
+    setDeckListOpen(!deckListOpen);
+  });
+  els.btnNewDeck.addEventListener('click', createDeck);
+  els.btnRenameDeck.addEventListener('click', renameDeck);
+  els.btnDeleteDeck.addEventListener('click', deleteDeck);
+
+  document.addEventListener('click', (event) => {
+    if (!deckListOpen) return;
+    if (els.deckBar.contains(event.target)) return;
+    setDeckListOpen(false);
+  });
+
   els.btnClear.addEventListener('click', () => {
-    if (!state.cards.length && !els.notes.value.trim()) return;
-    const ok = window.confirm('清空所有卡片和笔记？此操作不可撤销。');
+    const hasContent =
+      state.decks.some((deck) => deck.cards.length > 0) ||
+      els.notes.value.trim() ||
+      state.decks.length > 1;
+    if (!hasContent) return;
+
+    const ok = window.confirm('清空所有卡组、卡片和笔记？此操作不可撤销。');
     if (!ok) return;
 
-    state.cards = [];
-    state.index = 0;
-    state.flipped = false;
-    state.results = {};
-    state.resultOpen = false;
+    const deck = makeDeck('默认卡组');
+    state.decks = [deck];
+    state.activeDeckId = deck.id;
+    state.cards = deck.cards;
+    resetDeckView();
     state.notes = '';
     els.notes.value = '';
-    try {
-      localStorage.removeItem(STORAGE_KEY);
-    } catch (err) {
-      // 忽略
-    }
+    setDeckListOpen(false);
     render();
+    save();
     toast('已清空');
   });
 
@@ -832,6 +1130,10 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
 
   document.addEventListener('keydown', (event) => {
     const tag = (event.target.tagName || '').toLowerCase();
+    if (event.key === 'Escape' && deckListOpen) {
+      setDeckListOpen(false);
+      return;
+    }
     if (tag === 'textarea' || tag === 'input') return;
     if (tag === 'button' && (event.key === ' ' || event.key === 'Enter')) return;
     if (!state.cards.length || state.resultOpen) return;
@@ -851,9 +1153,12 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
   /* ---------- 启动 ---------- */
 
   const restored = load();
-  if (state.mode === 'quiz' && isQuizComplete()) state.resultOpen = true;
-  applyTheme(getSavedTheme(), false);
+  ensureActiveDeck();
+  applyTheme(state.theme, true);
   els.notes.value = state.notes;
   render();
-  if (restored) toast(`已恢复 ${state.cards.length} 张卡片`);
+  if (restored) {
+    const deck = getActiveDeck();
+    toast(`已恢复「${deck ? deck.name : '默认卡组'}」${state.cards.length} 张卡片`);
+  }
 })();

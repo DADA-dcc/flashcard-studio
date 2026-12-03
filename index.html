@@ -63,6 +63,29 @@
       </section>
 
       <section class="stage-wrap panel" aria-label="卡片区">
+        <div id="deckBar" class="deck-bar">
+          <div class="deck-picker">
+            <button
+              id="deckToggle"
+              class="deck-current"
+              type="button"
+              aria-haspopup="true"
+              aria-expanded="false"
+            >
+              <span class="deck-kicker">卡组</span>
+              <span id="deckName" class="deck-name">默认卡组</span>
+              <span id="deckCount" class="deck-count">(0)</span>
+              <span class="deck-caret" aria-hidden="true">▾</span>
+            </button>
+            <ul id="deckList" class="deck-list" role="listbox" aria-label="卡组列表" hidden></ul>
+          </div>
+          <div class="deck-actions">
+            <button id="btnNewDeck" class="btn btn-ghost btn-small" type="button">新建</button>
+            <button id="btnRenameDeck" class="btn btn-ghost btn-small" type="button">重命名</button>
+            <button id="btnDeleteDeck" class="btn btn-ghost btn-small btn-quiet" type="button">删除</button>
+          </div>
+        </div>
+
         <div class="toolbar">
           <div class="progress-info">
             <span id="progressLabel" class="progress-label">0 / 0</span>
