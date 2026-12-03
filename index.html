@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>闪卡卡 FlashCard Studio</title>
+  <meta name="description" content="把学习笔记变成能翻、能测、能分享的抽认卡。纯前端，打开即用。" />
+  <script>
+    // 在样式加载前恢复主题，避免刷新时闪白
+    (function () {
+      try {
+        var theme = localStorage.getItem('flashcard-studio:theme');
+        if (theme === 'forest' || theme === 'night' || theme === 'light') {
+          document.documentElement.setAttribute('data-theme', theme);
+        }
+      } catch (err) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="page">
+    <header class="app-header">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">闪</span>
+        <div class="brand-text">
+          <h1>闪卡卡 <span class="brand-en">FlashCard Studio</span></h1>
+          <p>把笔记变成能翻、能测、能分享的抽认卡</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <div class="theme-picker" role="group" aria-label="主题">
+          <button class="theme-btn is-active" type="button" data-theme="light" aria-pressed="true">
+            <span class="theme-dot theme-dot-light" aria-hidden="true"></span>简约白
+          </button>
+          <button class="theme-btn" type="button" data-theme="forest" aria-pressed="false">
+            <span class="theme-dot theme-dot-forest" aria-hidden="true"></span>墨绿
+          </button>
+          <button class="theme-btn" type="button" data-theme="night" aria-pressed="false">
+            <span class="theme-dot theme-dot-night" aria-hidden="true"></span>夜蓝
+          </button>
+        </div>
+        <button id="btnExport" class="btn btn-ghost" type="button">导出 PNG</button>
+        <button id="btnClear" class="btn btn-ghost btn-quiet" type="button">清空</button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="sidebar panel" aria-label="笔记输入">
+        <div class="panel-head">
+          <h2>粘贴笔记</h2>
+          <span id="cardCount" class="tag">0 张卡片</span>
+        </div>
+        <textarea
+          id="notes"
+          spellcheck="false"
+          placeholder="每行一张卡，用「：」「:」或「::」分隔正反面；&#10;空行只用于分组；也支持多行 Q: / A: 格式。&#10;&#10;例：&#10;光合作用：植物把光能转成化学能&#10;间隔重复 :: 快要遗忘时复习并拉长间隔&#10;&#10;Q: 为什么闪卡适合背单词？&#10;A: 因为它逼你主动回忆，而不是重读。"></textarea>
+        <p class="hint">每行一张卡 ·「：」「:」「::」分隔正反面 · 空行分组 · 支持 Q:/A:</p>
+        <div class="panel-actions">
+          <button id="btnParse" class="btn btn-primary" type="button">生成卡片</button>
+          <button id="btnSample" class="btn btn-ghost" type="button">示例笔记</button>
+        </div>
+      </section>
+
+      <section class="stage-wrap panel" aria-label="卡片区">
+        <div class="toolbar">
+          <div class="progress-info">
+            <span id="progressLabel" class="progress-label">0 / 0</span>
+            <div class="progress-track">
+              <div id="progressBar" class="progress-bar"></div>
+            </div>
+          </div>
+          <div class="toolbar-right">
+            <button id="btnExportOne" class="btn btn-ghost btn-small" type="button">导出这张</button>
+            <div class="seg" role="group" aria-label="模式">
+              <button id="modeBrowse" class="seg-btn is-active" type="button" aria-pressed="true">浏览</button>
+              <button id="modeQuiz" class="seg-btn" type="button" aria-pressed="false">自测</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="stage">
+          <div id="card" class="card" role="button" tabindex="0" aria-label="点击翻面">
+            <div class="card-inner">
+              <div class="face face-front">
+                <span class="face-tag">题目</span>
+                <div id="frontText" class="face-text"></div>
+                <span class="flip-hint">点击翻面</span>
+              </div>
+              <div class="face face-back">
+                <span class="face-tag">答案</span>
+                <div id="backText" class="face-text"></div>
+                <span class="flip-hint">点击回到题目</span>
+              </div>
+            </div>
+          </div>
+
+          <div id="empty" class="empty">
+            <div class="empty-icon" aria-hidden="true"></div>
+            <p>还没有卡片。<br />粘贴一段笔记，点“生成卡片”开始。</p>
+            <button id="btnEmptySample" class="btn btn-ghost" type="button">用示例笔记试试</button>
+          </div>
+
+          <div id="resultPanel" class="result-panel" hidden>
+            <div class="result-head">
+              <div>
+                <span class="result-kicker">自测完成</span>
+                <div class="result-rate">
+                  <span id="resultRate">0</span><span class="result-unit">%</span>
+                </div>
+              </div>
+              <p id="resultSummary" class="result-summary">记住 0 张 / 没记住 0 张</p>
+            </div>
+
+            <div id="resultMissed" class="result-missed" hidden>
+              <h3>没记住的卡片（点一下回到那张）</h3>
+              <ul id="resultMissedList" class="missed-list"></ul>
+              <p id="resultMore" class="missed-more" hidden></p>
+            </div>
+
+            <div class="result-actions">
+              <button id="btnRestartQuiz" class="btn btn-primary" type="button">重新测一遍</button>
+              <button id="btnBackBrowse" class="btn btn-ghost" type="button">回到浏览</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="quizBar" class="quiz-bar" hidden>
+          <span id="quizStat" class="quiz-stat">正确率 --</span>
+          <span id="quizHint" class="quiz-hint">先翻面看答案，再判断记没记住</span>
+          <div id="quizActions" class="quiz-actions" hidden>
+            <button id="btnUnknown" class="btn btn-rate unknown" type="button">没记住</button>
+            <button id="btnKnown" class="btn btn-rate known" type="button">记住了</button>
+          </div>
+        </div>
+
+        <div id="navBar" class="nav-bar">
+          <button id="btnPrev" class="btn btn-ghost" type="button">← 上一张</button>
+          <button id="btnFlip" class="btn btn-primary" type="button">翻面</button>
+          <button id="btnNext" class="btn btn-ghost" type="button">下一张 →</button>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">纯前端 · 数据只保存在这台设备的浏览器里</footer>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>

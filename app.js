@@ -1,0 +1,819 @@
+(() => {
+  'use strict';
+
+  const STORAGE_KEY = 'flashcard-studio:v1';
+  const THEME_KEY = 'flashcard-studio:theme';
+  const THEMES = ['light', 'forest', 'night'];
+
+  const SAMPLE_NOTES = `抽认卡（Flashcard）：把问题写在一面、答案写另一面，靠主动回忆来学习的小工具。
+
+间隔重复 :: 在快要遗忘的时候复习，并让每次复习的间隔逐渐变长。
+
+Q: 为什么闪卡特别适合背单词？
+A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读十遍更管用。
+
+纯前端应用的优势：打开即用，数据只留在本地浏览器里，部署成本几乎为零。`;
+
+  const $ = (id) => document.getElementById(id);
+
+  const els = {
+    notes: $('notes'),
+    cardCount: $('cardCount'),
+    btnParse: $('btnParse'),
+    btnSample: $('btnSample'),
+    btnEmptySample: $('btnEmptySample'),
+    btnExport: $('btnExport'),
+    btnExportOne: $('btnExportOne'),
+    btnClear: $('btnClear'),
+    themeButtons: Array.from(document.querySelectorAll('.theme-btn')),
+    card: $('card'),
+    frontText: $('frontText'),
+    backText: $('backText'),
+    empty: $('empty'),
+    resultPanel: $('resultPanel'),
+    resultRate: $('resultRate'),
+    resultSummary: $('resultSummary'),
+    resultMissed: $('resultMissed'),
+    resultMissedList: $('resultMissedList'),
+    resultMore: $('resultMore'),
+    btnRestartQuiz: $('btnRestartQuiz'),
+    btnBackBrowse: $('btnBackBrowse'),
+    progressLabel: $('progressLabel'),
+    progressBar: $('progressBar'),
+    modeBrowse: $('modeBrowse'),
+    modeQuiz: $('modeQuiz'),
+    quizBar: $('quizBar'),
+    quizStat: $('quizStat'),
+    quizHint: $('quizHint'),
+    quizActions: $('quizActions'),
+    btnUnknown: $('btnUnknown'),
+    btnKnown: $('btnKnown'),
+    btnPrev: $('btnPrev'),
+    btnFlip: $('btnFlip'),
+    btnNext: $('btnNext'),
+    navBar: $('navBar'),
+    toast: $('toast'),
+  };
+
+  const state = {
+    cards: [],
+    index: 0,
+    flipped: false,
+    mode: 'browse',
+    results: {},
+    notes: '',
+    theme: 'light',
+    resultOpen: false,
+  };
+
+  let toastTimer = 0;
+  let saveTimer = 0;
+
+  /* ---------- 笔记切分 ---------- */
+
+  function uid() {
+    return 'c' + Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
+  }
+
+  function parseNotes(raw) {
+    const text = String(raw || '').replace(/\r\n?/g, '\n').trim();
+    if (!text) return [];
+
+    const cards = [];
+
+    text
+      .split(/\n\s*\n/)
+      .map((block) => block.trim())
+      .filter((block) => block && block !== '---')
+      .forEach((block) => {
+        const lines = block
+          .split('\n')
+          .map((line) => line.trim())
+          .filter(Boolean);
+
+        for (let i = 0; i < lines.length; i += 1) {
+          // Q:/A: 或 问:/答: 相邻两行格式
+          const qaCard = parseQaPair(lines[i], lines[i + 1]);
+          if (qaCard) {
+            cards.push(qaCard);
+            i += 1;
+            continue;
+          }
+
+          // 其余情况：每一行独立成一张卡
+          const card = toCard(lines[i]);
+          if (card) cards.push(card);
+        }
+      });
+
+    return cards;
+  }
+
+  function parseQaPair(qLine, aLine) {
+    if (aLine === undefined) return null;
+
+    const q = String(qLine).match(/^(?:Q|问)\s*[:：]\s*(.*)$/i);
+    const a = String(aLine).match(/^(?:A|答)\s*[:：]\s*(.*)$/i);
+    if (!q || !a) return null;
+
+    const front = q[1].trim();
+    if (!front) return null;
+
+    return { id: uid(), front, back: a[1].trim() };
+  }
+
+  function toCard(line) {
+    const text = String(line || '').trim();
+    if (!text) return null;
+
+    // a) 「::」优先
+    const doubleColon = text.indexOf('::');
+    if (doubleColon > 0) {
+      const front = text.slice(0, doubleColon).trim();
+      const back = text.slice(doubleColon + 2).trim();
+      if (front) return { id: uid(), front, back };
+    }
+
+    // b) 单个中文「：」或英文「:」，取最先出现的位置
+    const cnColon = text.indexOf('：');
+    const enColon = text.indexOf(':');
+    let colon = -1;
+    if (cnColon > -1 && enColon > -1) colon = Math.min(cnColon, enColon);
+    else colon = cnColon > -1 ? cnColon : enColon;
+
+    if (colon > 0) {
+      const front = text.slice(0, colon).trim();
+      const back = text.slice(colon + 1).trim();
+      if (front) return { id: uid(), front, back };
+    }
+
+    // d) 没有分隔符：整行作正面，背面留空
+    return { id: uid(), front: text, back: '' };
+  }
+
+  /* ---------- 本地存储 ---------- */
+
+  function save() {
+    try {
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          cards: state.cards,
+          index: state.index,
+          mode: state.mode,
+          results: state.results,
+          notes: state.notes,
+        })
+      );
+    } catch (err) {
+      // 隐私模式下可能无法写入，忽略即可
+    }
+  }
+
+  function scheduleSave() {
+    window.clearTimeout(saveTimer);
+    saveTimer = window.setTimeout(save, 400);
+  }
+
+  function load() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return false;
+      const data = JSON.parse(raw);
+      if (!data || !Array.isArray(data.cards)) return false;
+
+      state.cards = data.cards.filter(
+        (card) => card && typeof card.front === 'string' && typeof card.back === 'string'
+      ).map((card) => ({ id: card.id || uid(), front: card.front, back: card.back }));
+      state.index = clamp(Number(data.index) || 0, 0, Math.max(0, state.cards.length - 1));
+      state.mode = data.mode === 'quiz' ? 'quiz' : 'browse';
+      state.results = data.results && typeof data.results === 'object' ? data.results : {};
+      state.notes = typeof data.notes === 'string' ? data.notes : '';
+      return state.cards.length > 0;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  /* ---------- 渲染 ---------- */
+
+  function clamp(value, min, max) {
+    return Math.min(Math.max(value, min), max);
+  }
+
+  function getQuizStats() {
+    const ids = new Set(state.cards.map((card) => card.id));
+    let known = 0;
+    let total = 0;
+
+    Object.keys(state.results).forEach((id) => {
+      if (!ids.has(id)) return;
+      total += 1;
+      if (state.results[id] === 'known') known += 1;
+    });
+
+    return { known, total, rate: total ? Math.round((known / total) * 100) : 0 };
+  }
+
+  function isQuizComplete() {
+    return (
+      state.mode === 'quiz' &&
+      state.cards.length > 0 &&
+      state.cards.every(
+        (card) => state.results[card.id] === 'known' || state.results[card.id] === 'unknown'
+      )
+    );
+  }
+
+  function getSavedTheme() {
+    try {
+      const saved = localStorage.getItem(THEME_KEY);
+      return THEMES.includes(saved) ? saved : 'light';
+    } catch (err) {
+      return 'light';
+    }
+  }
+
+  function applyTheme(theme, persist) {
+    const next = THEMES.includes(theme) ? theme : 'light';
+    state.theme = next;
+    document.documentElement.setAttribute('data-theme', next);
+
+    if (persist) {
+      try {
+        localStorage.setItem(THEME_KEY, next);
+      } catch (err) {
+        // 忽略隐私模式下的写入失败
+      }
+    }
+
+    renderThemePicker();
+  }
+
+  function renderThemePicker() {
+    els.themeButtons.forEach((btn) => {
+      const active = btn.dataset.theme === state.theme;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+  }
+
+  function renderResults() {
+    const missed = [];
+
+    state.cards.forEach((card, index) => {
+      if (state.results[card.id] === 'unknown') {
+        missed.push({ card, index });
+      }
+    });
+
+    const knownCount = state.cards.length - missed.length;
+    const accuracy = state.cards.length
+      ? Math.round((knownCount / state.cards.length) * 100)
+      : 0;
+
+    els.resultRate.textContent = String(accuracy);
+    els.resultSummary.textContent = `记住 ${knownCount} 张 / 没记住 ${missed.length} 张`;
+
+    els.resultMissedList.textContent = '';
+
+    missed.slice(0, 8).forEach(({ card, index }) => {
+      const li = document.createElement('li');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'missed-item';
+
+      const front = document.createElement('span');
+      front.className = 'missed-front';
+      front.textContent = card.front;
+
+      const label = document.createElement('span');
+      label.className = 'missed-index';
+      label.textContent = `第 ${index + 1} 张`;
+
+      btn.append(front, label);
+      btn.addEventListener('click', () => jumpToCard(index));
+      li.append(btn);
+      els.resultMissedList.append(li);
+    });
+
+    els.resultMissed.hidden = missed.length === 0;
+    els.resultMore.hidden = missed.length <= 8;
+    els.resultMore.textContent = missed.length > 8 ? `还有 ${missed.length - 8} 条` : '';
+  }
+
+  function render() {
+    const total = state.cards.length;
+    const hasCards = total > 0;
+    const showResults = state.resultOpen && isQuizComplete();
+
+    els.cardCount.textContent = `${total} 张卡片`;
+    els.progressLabel.textContent = hasCards
+      ? `${showResults ? total : state.index + 1} / ${total}`
+      : '0 / 0';
+    els.progressBar.style.width = hasCards
+      ? `${(showResults ? 1 : (state.index + 1) / total) * 100}%`
+      : '0%';
+
+    els.modeBrowse.classList.toggle('is-active', state.mode === 'browse');
+    els.modeQuiz.classList.toggle('is-active', state.mode === 'quiz');
+    els.modeBrowse.setAttribute('aria-pressed', String(state.mode === 'browse'));
+    els.modeQuiz.setAttribute('aria-pressed', String(state.mode === 'quiz'));
+
+    els.card.hidden = !hasCards || showResults;
+    els.empty.hidden = hasCards;
+    els.resultPanel.hidden = !showResults;
+    els.quizBar.hidden = state.mode !== 'quiz' || !hasCards || showResults;
+    els.navBar.hidden = showResults;
+
+    if (!showResults && hasCards) {
+      const card = state.cards[state.index];
+      els.frontText.textContent = card.front;
+      els.backText.textContent = card.back || '（这张卡没有背面）';
+      els.card.classList.toggle('flipped', state.flipped);
+    } else if (!hasCards) {
+      els.card.classList.remove('flipped');
+      els.frontText.textContent = '';
+      els.backText.textContent = '';
+    }
+
+    const awaitingAnswer = !showResults && state.mode === 'quiz' && !state.flipped;
+    els.quizHint.hidden = !awaitingAnswer;
+    els.quizActions.hidden =
+      !hasCards || showResults || state.mode !== 'quiz' || awaitingAnswer;
+
+    els.btnPrev.disabled = !hasCards || showResults;
+    els.btnNext.disabled = !hasCards || showResults;
+    els.btnFlip.disabled = !hasCards || showResults;
+    els.btnExport.disabled = !hasCards;
+    els.btnExportOne.disabled = !hasCards || showResults;
+
+    const { known, total: rated, rate } = getQuizStats();
+    els.quizStat.textContent = rated ? `正确率 ${rate}% · 记住 ${known}/${rated}` : '正确率 --';
+
+    if (showResults) renderResults();
+  }
+
+  /* ---------- 交互 ---------- */
+
+  function toast(message) {
+    els.toast.textContent = message;
+    els.toast.classList.add('is-show');
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => els.toast.classList.remove('is-show'), 2200);
+  }
+
+  function flip() {
+    if (!state.cards.length || state.resultOpen) return;
+    state.flipped = !state.flipped;
+    els.card.classList.toggle('flipped', state.flipped);
+
+    const awaitingAnswer = state.mode === 'quiz' && !state.flipped;
+    els.quizHint.hidden = !awaitingAnswer;
+    els.quizActions.hidden = state.mode !== 'quiz' || awaitingAnswer;
+  }
+
+  function go(delta) {
+    if (!state.cards.length || state.resultOpen) return;
+    const total = state.cards.length;
+    state.index = (state.index + delta + total) % total;
+    state.flipped = false;
+    render();
+    save();
+  }
+
+  function nextUnratedIndex(from) {
+    const total = state.cards.length;
+
+    for (let step = 1; step <= total; step += 1) {
+      const index = (from + step) % total;
+      const id = state.cards[index].id;
+      if (state.results[id] !== 'known' && state.results[id] !== 'unknown') {
+        return index;
+      }
+    }
+
+    return (from + 1) % total;
+  }
+
+  function rate(value) {
+    if (!state.cards.length) return;
+    const card = state.cards[state.index];
+    state.results[card.id] = value;
+    state.flipped = false;
+
+    if (isQuizComplete()) {
+      state.resultOpen = true;
+      state.index = 0;
+      render();
+      save();
+      return;
+    }
+
+    state.index = nextUnratedIndex(state.index);
+    render();
+    save();
+  }
+
+  function jumpToCard(index) {
+    if (!state.cards.length) return;
+    state.resultOpen = false;
+    state.index = clamp(index, 0, state.cards.length - 1);
+    state.flipped = true;
+    render();
+    save();
+  }
+
+  function restartQuiz() {
+    state.results = {};
+    state.resultOpen = false;
+    state.index = 0;
+    state.flipped = false;
+    state.mode = 'quiz';
+    render();
+    save();
+    toast('重新开始自测');
+  }
+
+  function backToBrowse() {
+    state.mode = 'browse';
+    state.resultOpen = false;
+    state.flipped = false;
+    render();
+    save();
+  }
+
+  function setMode(mode) {
+    state.mode = mode === 'quiz' ? 'quiz' : 'browse';
+    state.resultOpen = false;
+    state.flipped = false;
+    render();
+    save();
+  }
+
+  function generate() {
+    const cards = parseNotes(els.notes.value);
+    if (!cards.length) {
+      toast('没找到可用的卡片，检查一下格式');
+      return;
+    }
+
+    state.cards = cards;
+    state.index = 0;
+    state.flipped = false;
+    state.results = {};
+    state.resultOpen = false;
+    state.notes = els.notes.value;
+
+    render();
+    save();
+    toast(`生成了 ${cards.length} 张卡片`);
+  }
+
+  function useSample() {
+    els.notes.value = SAMPLE_NOTES;
+    state.notes = SAMPLE_NOTES;
+    generate();
+  }
+
+  /* ---------- 导出 PNG ---------- */
+
+  function formatDate(date) {
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  }
+
+  function roundRect(ctx, x, y, w, h, r) {
+    const radius = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.arcTo(x + w, y, x + w, y + h, radius);
+    ctx.arcTo(x + w, y + h, x, y + h, radius);
+    ctx.arcTo(x, y + h, x, y, radius);
+    ctx.arcTo(x, y, x + w, y, radius);
+    ctx.closePath();
+  }
+
+  function wrapText(ctx, text, maxWidth, maxLines) {
+    const chars = Array.from(String(text || '').replace(/\s+/g, ' ').trim());
+    const lines = [];
+    let line = '';
+    let truncated = false;
+
+    for (let i = 0; i < chars.length; i += 1) {
+      const test = line + chars[i];
+      if (ctx.measureText(test).width > maxWidth && line) {
+        lines.push(line);
+        line = chars[i];
+        if (lines.length === maxLines && i < chars.length - 1) {
+          truncated = true;
+          line = '';
+          break;
+        }
+      } else {
+        line = test;
+      }
+    }
+
+    if (line && lines.length < maxLines) lines.push(line);
+
+    if (truncated) {
+      let last = lines[maxLines - 1].replace(/[，,。；;、\s]+$/, '');
+      while (last && ctx.measureText(last + '…').width > maxWidth) last = last.slice(0, -1);
+      lines[maxLines - 1] = last + '…';
+    }
+
+    return lines;
+  }
+
+  function drawCard(ctx, card, number, x, y, w, h) {
+    ctx.save();
+    ctx.shadowColor = 'rgba(25, 24, 23, 0.08)';
+    ctx.shadowBlur = 24;
+    ctx.shadowOffsetY = 8;
+    roundRect(ctx, x, y, w, h, 20);
+    ctx.fillStyle = '#fffdf9';
+    ctx.fill();
+    ctx.restore();
+
+    ctx.strokeStyle = '#e3ded4';
+    ctx.lineWidth = 1;
+    roundRect(ctx, x + 0.5, y + 0.5, w - 1, h - 1, 20);
+    ctx.stroke();
+
+    const fontStack = '"PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif';
+
+    ctx.fillStyle = '#a39b8d';
+    ctx.font = `600 12px ${fontStack}`;
+    ctx.fillText(`Q${number}`, x + 28, y + 40);
+
+    ctx.fillStyle = '#1b1a18';
+    ctx.font = `700 22px ${fontStack}`;
+    const frontLines = wrapText(ctx, card.front, w - 56, 3);
+    let frontY = y + 86;
+    frontLines.forEach((textLine) => {
+      ctx.fillText(textLine, x + 28, frontY);
+      frontY += 32;
+    });
+
+    const dividerY = y + h - 96;
+    ctx.strokeStyle = '#ece7de';
+    ctx.beginPath();
+    ctx.moveTo(x + 28, dividerY);
+    ctx.lineTo(x + w - 28, dividerY);
+    ctx.stroke();
+
+    ctx.fillStyle = '#6f6a61';
+    ctx.font = `400 16px ${fontStack}`;
+    const backLines = wrapText(ctx, card.back || '（没有背面内容）', w - 56, 3);
+    let backY = dividerY + 32;
+    backLines.forEach((textLine) => {
+      ctx.fillText(textLine, x + 28, backY);
+      backY += 24;
+    });
+  }
+
+  function downloadCanvas(canvas, filename, message) {
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        toast('导出失败，请重试');
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast(message);
+    }, 'image/png');
+  }
+
+  function exportPng() {
+    if (!state.cards.length) {
+      toast('先生成卡片再导出');
+      return;
+    }
+
+    const cards = state.cards;
+    const dpr = 2;
+    const pad = 56;
+    const gap = 28;
+    const cols = cards.length === 1 ? 1 : 2;
+    const cardW = 520;
+    const cardH = 300;
+    const rows = Math.ceil(cards.length / cols);
+    const headerH = 140;
+    const width = pad * 2 + cols * cardW + (cols - 1) * gap;
+    const height = headerH + rows * cardH + (rows - 1) * gap + pad;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width * dpr;
+    canvas.height = height * dpr;
+    const ctx = canvas.getContext('2d');
+    ctx.scale(dpr, dpr);
+
+    ctx.fillStyle = '#f4f1ea';
+    ctx.fillRect(0, 0, width, height);
+
+    const fontStack = '"PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif';
+
+    ctx.fillStyle = '#1b1a18';
+    ctx.font = `700 32px ${fontStack}`;
+    ctx.fillText('闪卡卡 FlashCard Studio', pad, 66);
+
+    ctx.fillStyle = '#6f6a63';
+    ctx.font = `400 15px ${fontStack}`;
+    ctx.fillText(`${cards.length} 张卡片 · ${formatDate(new Date())}`, pad, 98);
+
+    cards.forEach((card, i) => {
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      drawCard(ctx, card, i + 1, pad + col * (cardW + gap), headerH + row * (cardH + gap), cardW, cardH);
+    });
+
+    downloadCanvas(canvas, `闪卡卡-${formatDate(new Date())}.png`, '已导出 PNG');
+  }
+
+  function exportOne() {
+    if (!state.cards.length || state.resultOpen) return;
+
+    const card = state.cards[state.index];
+    const width = 750;
+    const height = 1000;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    const fontStack = '"PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif';
+
+    // 浅色背景
+    const bg = ctx.createLinearGradient(0, 0, width, height);
+    bg.addColorStop(0, '#f7f4ec');
+    bg.addColorStop(1, '#efe9db');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, width, height);
+
+    // 圆角卡片
+    const cardX = 36;
+    const cardY = 36;
+    const cardW = width - 72;
+    const cardH = height - 72;
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(52, 44, 30, 0.16)';
+    ctx.shadowBlur = 40;
+    ctx.shadowOffsetY = 16;
+    roundRect(ctx, cardX, cardY, cardW, cardH, 32);
+    ctx.fillStyle = '#fffdf9';
+    ctx.fill();
+    ctx.restore();
+
+    ctx.strokeStyle = '#eae3d5';
+    ctx.lineWidth = 1;
+    roundRect(ctx, cardX + 0.5, cardY + 0.5, cardW - 1, cardH - 1, 32);
+    ctx.stroke();
+
+    const left = 80;
+    const contentW = width - left * 2;
+
+    // 顶部小字
+    ctx.fillStyle = '#a39b8d';
+    ctx.font = `600 15px ${fontStack}`;
+    ctx.fillText('闪卡卡 FlashCard Studio', left, 108);
+
+    // 正面：最多 6 行
+    ctx.fillStyle = '#1b1a18';
+    ctx.font = `700 42px ${fontStack}`;
+    const frontLines = wrapText(ctx, card.front, contentW, 6);
+    const frontLineHeight = 62;
+    const frontTop = 200;
+    const frontSpace = 420;
+    let frontY =
+      frontTop + Math.max(0, (frontSpace - frontLines.length * frontLineHeight) / 2) + 46;
+
+    frontLines.forEach((line) => {
+      ctx.fillText(line, left, frontY);
+      frontY += frontLineHeight;
+    });
+
+    // 分隔线
+    const dividerY = 700;
+    ctx.strokeStyle = '#ece6da';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(left, dividerY);
+    ctx.lineTo(width - left, dividerY);
+    ctx.stroke();
+
+    // 背面：最多 4 行
+    ctx.fillStyle = '#6f6a61';
+    ctx.font = `400 23px ${fontStack}`;
+    const backLines = wrapText(ctx, card.back || '（没有背面内容）', contentW, 4);
+    let backY = 754;
+
+    backLines.forEach((line) => {
+      ctx.fillText(line, left, backY);
+      backY += 36;
+    });
+
+    // 右下角进度
+    ctx.fillStyle = '#a39b8d';
+    ctx.font = `600 16px ${fontStack}`;
+    ctx.textAlign = 'right';
+    ctx.fillText(`${state.index + 1} / ${state.cards.length}`, width - left, 924);
+    ctx.textAlign = 'left';
+
+    downloadCanvas(
+      canvas,
+      `闪卡卡-第${state.index + 1}张-${formatDate(new Date())}.png`,
+      '已导出这张卡片'
+    );
+  }
+
+  /* ---------- 事件绑定 ---------- */
+
+  els.btnParse.addEventListener('click', generate);
+  els.btnSample.addEventListener('click', useSample);
+  els.btnEmptySample.addEventListener('click', useSample);
+  els.btnExport.addEventListener('click', exportPng);
+  els.btnExportOne.addEventListener('click', exportOne);
+  els.btnRestartQuiz.addEventListener('click', restartQuiz);
+  els.btnBackBrowse.addEventListener('click', backToBrowse);
+
+  els.themeButtons.forEach((btn) => {
+    btn.addEventListener('click', () => applyTheme(btn.dataset.theme, true));
+  });
+
+  els.btnClear.addEventListener('click', () => {
+    if (!state.cards.length && !els.notes.value.trim()) return;
+    const ok = window.confirm('清空所有卡片和笔记？此操作不可撤销。');
+    if (!ok) return;
+
+    state.cards = [];
+    state.index = 0;
+    state.flipped = false;
+    state.results = {};
+    state.resultOpen = false;
+    state.notes = '';
+    els.notes.value = '';
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+    } catch (err) {
+      // 忽略
+    }
+    render();
+    toast('已清空');
+  });
+
+  els.notes.addEventListener('input', () => {
+    state.notes = els.notes.value;
+    scheduleSave();
+  });
+
+  els.modeBrowse.addEventListener('click', () => setMode('browse'));
+  els.modeQuiz.addEventListener('click', () => setMode('quiz'));
+
+  els.card.addEventListener('click', flip);
+  els.card.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      flip();
+    }
+  });
+
+  els.btnFlip.addEventListener('click', flip);
+  els.btnPrev.addEventListener('click', () => go(-1));
+  els.btnNext.addEventListener('click', () => go(1));
+  els.btnKnown.addEventListener('click', () => rate('known'));
+  els.btnUnknown.addEventListener('click', () => rate('unknown'));
+
+  document.addEventListener('keydown', (event) => {
+    const tag = (event.target.tagName || '').toLowerCase();
+    if (tag === 'textarea' || tag === 'input') return;
+    if (tag === 'button' && (event.key === ' ' || event.key === 'Enter')) return;
+    if (!state.cards.length || state.resultOpen) return;
+
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      go(-1);
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      go(1);
+    } else if (event.key === ' ' || event.key === 'Enter') {
+      event.preventDefault();
+      flip();
+    }
+  });
+
+  /* ---------- 启动 ---------- */
+
+  const restored = load();
+  if (state.mode === 'quiz' && isQuizComplete()) state.resultOpen = true;
+  applyTheme(getSavedTheme(), false);
+  els.notes.value = state.notes;
+  render();
+  if (restored) toast(`已恢复 ${state.cards.length} 张卡片`);
+})();
