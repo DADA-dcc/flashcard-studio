@@ -1037,7 +1037,12 @@ textarea::placeholder {
   *,
   *::before,
   *::after {
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
+    transition: none !important;
+    animation: none !important;
+  }
+
+  /* 减少动画时卡片直接切换正反面，不做 3D 翻转 */
+  .card-inner {
+    transition: none !important;
   }
 }

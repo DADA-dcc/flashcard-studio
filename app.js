@@ -91,22 +91,59 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
           .map((line) => line.trim())
           .filter(Boolean);
 
-        for (let i = 0; i < lines.length; i += 1) {
-          // Q:/A: 或 问:/答: 相邻两行格式
-          const qaCard = parseQaPair(lines[i], lines[i + 1]);
-          if (qaCard) {
-            cards.push(qaCard);
-            i += 1;
-            continue;
-          }
+        if (!lines.length) return;
 
-          // 其余情况：每一行独立成一张卡
-          const card = toCard(lines[i]);
-          if (card) cards.push(card);
+        // 1. 整块恰好由 Q/A 相邻行组成时才采用
+        const qaCards = parseQaBlock(lines);
+        if (qaCards) {
+          cards.push(...qaCards);
+          return;
         }
+
+        // 2. 单行：直接生成一张卡
+        if (lines.length === 1) {
+          const card = toCard(lines[0]);
+          if (card) cards.push(card);
+          return;
+        }
+
+        // 3a. 多行且每行都有分隔符：每行各自成卡
+        if (lines.every(hasSeparator)) {
+          lines.forEach((line) => {
+            const card = toCard(line);
+            if (card) cards.push(card);
+          });
+          return;
+        }
+
+        // 3b. 存在不含分隔符的行：整块合并成一张卡
+        const first = toCard(lines[0]);
+        if (!first || !first.front) return;
+
+        const rest = lines.slice(1).join('\n');
+        const back = [first.back, rest].filter(Boolean).join('\n');
+        cards.push({ id: first.id, front: first.front, back });
       });
 
     return cards;
+  }
+
+  function parseQaBlock(lines) {
+    if (!lines.length || lines.length % 2 !== 0) return null;
+
+    const cards = [];
+
+    for (let i = 0; i < lines.length; i += 2) {
+      const card = parseQaPair(lines[i], lines[i + 1]);
+      if (!card) return null;
+      cards.push(card);
+    }
+
+    return cards;
+  }
+
+  function hasSeparator(line) {
+    return line.includes('::') || line.includes('：') || line.includes(':');
   }
 
   function parseQaPair(qLine, aLine) {
@@ -125,6 +162,9 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
   function toCard(line) {
     const text = String(line || '').trim();
     if (!text) return null;
+
+    // 只有分隔符和空白的内容不生成卡片
+    if (!text.replace(/[:：\s]/g, '')) return null;
 
     // a) 「::」优先
     const doubleColon = text.indexOf('::');
