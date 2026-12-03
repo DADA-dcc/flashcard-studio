@@ -25,6 +25,9 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     btnEmptySample: $('btnEmptySample'),
     btnExport: $('btnExport'),
     btnExportOne: $('btnExportOne'),
+    btnExportJson: $('btnExportJson'),
+    btnImportJson: $('btnImportJson'),
+    importFile: $('importFile'),
     btnClear: $('btnClear'),
     themeButtons: Array.from(document.querySelectorAll('.theme-btn')),
     card: $('card'),
@@ -971,6 +974,157 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     });
   }
 
+  function exportJson() {
+    const payload = {
+      version: 2,
+      exportedAt: Date.now(),
+      decks: state.decks.map((deck) => ({
+        name: deck.name,
+        cards: deck.cards.map((card) => ({
+          front: card.front,
+          back: card.back,
+          srs: normalizeSrs(card.srs),
+        })),
+      })),
+      theme: state.theme,
+    };
+
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `flashcard-decks-${formatDate(new Date()).replace(/-/g, '')}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(`已导出 ${state.decks.length} 个卡组`);
+  }
+
+  function importSrs(value) {
+    const base = defaultSrs();
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return base;
+
+    const isNumber = (input) => typeof input === 'number' && Number.isFinite(input);
+
+    return {
+      ef: isNumber(value.ef) ? value.ef : base.ef,
+      interval:
+        isNumber(value.interval) && value.interval >= 0 ? value.interval : base.interval,
+      reps: isNumber(value.reps) && value.reps >= 0 ? Math.floor(value.reps) : base.reps,
+      due: value.due === null || isNumber(value.due) ? value.due : null,
+      lastRating:
+        value.lastRating === null || isNumber(value.lastRating) ? value.lastRating : null,
+    };
+  }
+
+  function uniqueImportedName(name, usedNames) {
+    const base = name.trim() || '未命名卡组';
+    if (!usedNames.has(base)) {
+      usedNames.add(base);
+      return base;
+    }
+
+    let candidate = `${base}(导入)`;
+    if (!usedNames.has(candidate)) {
+      usedNames.add(candidate);
+      return candidate;
+    }
+
+    let number = 2;
+    while (usedNames.has(`${base}(导入 ${number})`)) number += 1;
+    candidate = `${base}(导入 ${number})`;
+    usedNames.add(candidate);
+    return candidate;
+  }
+
+  function importData(data) {
+    if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.decks)) {
+      toast('文件里没有卡组');
+      return;
+    }
+
+    if (!data.decks.length) {
+      toast('文件里没有卡组');
+      return;
+    }
+
+    const prepared = [];
+
+    for (const deck of data.decks) {
+      if (
+        !deck ||
+        typeof deck !== 'object' ||
+        typeof deck.name !== 'string' ||
+        !Array.isArray(deck.cards)
+      ) {
+        toast('卡组数据格式不对');
+        return;
+      }
+
+      const cards = [];
+
+      for (const card of deck.cards) {
+        if (!card || typeof card !== 'object' || typeof card.front !== 'string') {
+          toast('卡片数据格式不对');
+          return;
+        }
+
+        cards.push({
+          id: uid(),
+          front: card.front,
+          back: typeof card.back === 'string' ? card.back : '',
+          srs: importSrs(card.srs),
+        });
+      }
+
+      prepared.push({ name: deck.name, cards });
+    }
+
+    // 校验全部通过后才写入，失败时不会改动现有卡组
+    const usedNames = new Set(state.decks.map((deck) => deck.name));
+    const now = Date.now();
+    const imported = prepared.map((item) => ({
+      id: newDeckId(),
+      name: uniqueImportedName(item.name, usedNames),
+      cards: item.cards,
+      createdAt: now,
+      updatedAt: now,
+    }));
+
+    state.decks.push(...imported);
+    state.activeDeckId = imported[0].id;
+    syncActiveCards();
+    resetDeckView();
+    render();
+    save();
+
+    const totalCards = imported.reduce((sum, deck) => sum + deck.cards.length, 0);
+    toast(`已导入 ${imported.length} 个卡组，${totalCards} 张卡`);
+  }
+
+  function importJsonFile(file) {
+    const reader = new FileReader();
+
+    reader.onload = () => {
+      let data;
+
+      try {
+        data = JSON.parse(String(reader.result || ''));
+      } catch (err) {
+        toast('JSON 格式不对');
+        return;
+      }
+
+      importData(data);
+    };
+
+    reader.onerror = () => toast('读取文件失败');
+    reader.readAsText(file);
+  }
+
   function downloadCanvas(canvas, filename, message) {
     canvas.toBlob((blob) => {
       if (!blob) {
@@ -1138,6 +1292,14 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
   els.btnEmptySample.addEventListener('click', useSample);
   els.btnExport.addEventListener('click', exportPng);
   els.btnExportOne.addEventListener('click', exportOne);
+  els.btnExportJson.addEventListener('click', exportJson);
+  els.btnImportJson.addEventListener('click', () => els.importFile.click());
+  els.importFile.addEventListener('change', () => {
+    const file = els.importFile.files && els.importFile.files[0];
+    if (!file) return;
+    importJsonFile(file);
+    els.importFile.value = '';
+  });
   els.btnRestartQuiz.addEventListener('click', restartReview);
   els.btnBackBrowse.addEventListener('click', backToBrowse);
 
