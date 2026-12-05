@@ -14,6 +14,12 @@
 
   const EXPORT_FONT = '"PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif';
 
+  // 导出绘制缓存：同一字体下的文本宽度、同一几何的圆角路径都只算一次
+  const textWidthCache = new Map();
+  const roundRectCache = new Map();
+  const TEXT_CACHE_LIMIT = 2000;
+  const ROUND_RECT_CACHE_LIMIT = 64;
+
   const EXPORT_PALETTES = {
     light: {
       bgA: '#f7f4ec',
@@ -95,6 +101,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     dashboardChart: $('dashboardChart'),
     dashboardMasteryValue: $('dashboardMasteryValue'),
     dashboardMasteryBar: $('dashboardMasteryBar'),
+    dashboardMasteryTrack: $('dashboardMasteryTrack'),
     dashboardMasteryHint: $('dashboardMasteryHint'),
     btnSync: $('btnSync'),
     syncModal: $('syncModal'),
@@ -195,6 +202,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     return { ef: 2.5, interval: 0, reps: 0, due: null, lastRating: null };
   }
 
+  // SM-2：按评级更新 ef / interval / reps 并算出下次到期时间
   function schedule(srs, q) {
     let { ef, interval, reps } = srs;
 
@@ -226,6 +234,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     };
   }
 
+  // 解析笔记：按「::」>「：/:」> Q:/A: > 整行 的优先级切出卡片
   function parseNotes(raw) {
     const text = String(raw || '').replace(/\r\n?/g, '\n').trim();
     if (!text) return [];
@@ -310,6 +319,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     return { id: uid(), front, back: a[1].trim() };
   }
 
+  // 单行转卡片：没有分隔符时整行作正面、背面留空
   function toCard(line) {
     const text = String(line || '').trim();
     if (!text) return null;
@@ -419,6 +429,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     };
   }
 
+  // 按 v2 结构写回 localStorage，写不进去（隐私模式）时静默忽略
   function save() {
     try {
       localStorage.setItem(
@@ -441,6 +452,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     saveTimer = window.setTimeout(save, 400);
   }
 
+  // 读本地数据：v2 直接用，旧结构自动迁移成单卡组
   function load() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -482,6 +494,26 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     }
   }
 
+  /* ---------- 弹层焦点管理 ---------- */
+
+  let modalReturnFocus = null;
+
+  // 打开弹层：记录触发按钮并把焦点移进弹层
+  function openModal(modal, focusEl, trigger) {
+    modalReturnFocus = trigger || null;
+    modal.hidden = false;
+    if (focusEl) focusEl.focus();
+  }
+
+  // 关闭弹层：焦点归还给打开它的按钮
+  function closeModal(modal) {
+    if (modal.hidden) return;
+    modal.hidden = true;
+    const target = modalReturnFocus;
+    modalReturnFocus = null;
+    if (target && typeof target.focus === 'function') target.focus();
+  }
+
   /* ---------- 渲染 ---------- */
 
   function isDueCard(card, now = Date.now()) {
@@ -508,6 +540,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     return state.cards.find((card) => card.id === id) || null;
   }
 
+  // 进入复习模式：只把到期的卡片排进队列
   function startReview() {
     const deck = ensureActiveDeck();
     const now = Date.now();
@@ -537,12 +570,17 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     return `下次复习：${days} 天后`;
   }
 
+  // 全部卡片里最早的到期时间，没有则返回 null
   function getNextDue() {
-    const dues = state.cards
-      .map((card) => (card.srs ? card.srs.due : null))
-      .filter((due) => due !== null && due !== undefined);
+    let earliest = null;
 
-    return dues.length ? Math.min(...dues) : null;
+    for (let i = 0; i < state.cards.length; i += 1) {
+      const due = state.cards[i].srs ? state.cards[i].srs.due : null;
+      if (due === null || due === undefined) continue;
+      if (earliest === null || due < earliest) earliest = due;
+    }
+
+    return earliest;
   }
 
   function formatNextDue(due, now = Date.now()) {
@@ -600,6 +638,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     if (deckListOpen) renderDeckList();
   }
 
+  // 卡组下拉列表：每次展开重建条目，点击走外层委托
   function renderDeckList() {
     els.deckList.textContent = '';
 
@@ -608,6 +647,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'deck-item' + (deck.id === state.activeDeckId ? ' is-active' : '');
+      btn.dataset.deckId = deck.id;
       btn.setAttribute('role', 'option');
       btn.setAttribute('aria-selected', String(deck.id === state.activeDeckId));
 
@@ -620,7 +660,6 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
       count.textContent = `${deck.cards.length} 张`;
 
       btn.append(name, count);
-      btn.addEventListener('click', () => switchDeck(deck.id));
       li.append(btn);
       els.deckList.append(li);
     });
@@ -787,6 +826,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     return Math.floor((base64.length * 3) / 4) - padding;
   }
 
+  // 把图片压到最长边 800px、JPEG 且不超过 300KB
   async function compressImage(file) {
     if (!file || (file.type && !file.type.startsWith('image/'))) {
       toast('请选择图片文件');
@@ -867,62 +907,62 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     toast('已移除图片');
   }
 
+  // 看板统计：一次遍历算出全部指标，空卡组返回 0 且不出现 NaN
   function getDashboardStats(cards, now) {
-    const total = cards.length;
-    const dueToday = cards.filter(
-      (card) => !card.srs || card.srs.due == null || card.srs.due <= now
-    ).length;
-    const mastered = cards.filter((card) => card.srs && card.srs.reps >= 3).length;
-    const learning = cards.filter(
-      (card) => card.srs && card.srs.reps >= 1 && card.srs.reps < 3
-    ).length;
-    const notStarted = cards.filter(
-      (card) => !card.srs || (card.srs.reps === 0 && card.srs.due == null)
-    ).length;
+    const stats = {
+      total: cards.length,
+      dueToday: 0,
+      mastered: 0,
+      learning: 0,
+      notStarted: 0,
+      efTotal: 0,
+      dueBuckets: [0, 0, 0, 0, 0, 0, 0],
+    };
 
-    const efTotal = cards.reduce((sum, card) => {
-      const value = card.srs ? Number(card.srs.ef) : NaN;
-      return sum + (Number.isFinite(value) ? value : 2.5);
-    }, 0);
-    const avgEF = total ? efTotal / total : 0;
+    for (let i = 0; i < cards.length; i += 1) {
+      const card = cards[i];
+      const srs = card.srs;
+      const due = srs ? srs.due : null;
 
-    const dueBuckets = [0, 0, 0, 0, 0, 0, 0];
+      if (!srs || due == null || due <= now) stats.dueToday += 1;
+      if (srs && srs.reps >= 3) stats.mastered += 1;
+      if (srs && srs.reps >= 1 && srs.reps < 3) stats.learning += 1;
+      if (!srs || (srs.reps === 0 && due == null)) stats.notStarted += 1;
 
-    cards.forEach((card) => {
-      const due = card.srs ? card.srs.due : null;
-      if (typeof due !== 'number' || !Number.isFinite(due)) return;
+      const ef = srs ? Number(srs.ef) : NaN;
+      stats.efTotal += Number.isFinite(ef) ? ef : 2.5;
+
+      if (typeof due !== 'number' || !Number.isFinite(due)) continue;
 
       for (let day = 1; day <= 7; day += 1) {
         const start = now + (day - 1) * DAY_MS;
         const end = now + day * DAY_MS;
         if (due >= start && due < end) {
-          dueBuckets[day - 1] += 1;
+          stats.dueBuckets[day - 1] += 1;
           break;
         }
       }
-    });
+    }
 
-    return { total, dueToday, mastered, learning, notStarted, avgEF, dueBuckets };
+    stats.avgEF = stats.total ? stats.efTotal / stats.total : 0;
+    return stats;
   }
 
-  function renderDashboardStats(stats) {
-    els.dashboardStats.textContent = '';
-    els.dashboardSubstats.textContent = '';
+  // 看板 DOM 只建一次，之后只改文字与高度
+  let dashboardNodes = null;
 
-    const items = [
-      ['总卡片', String(stats.total)],
-      ['今日待复习', String(stats.dueToday)],
-      ['已掌握', String(stats.mastered)],
-      ['平均 EF', stats.avgEF.toFixed(2)],
-    ];
+  function ensureDashboardNodes() {
+    if (dashboardNodes) return dashboardNodes;
 
-    items.forEach(([label, value]) => {
+    const statValues = [];
+    const statLabels = ['总卡片', '今日待复习', '已掌握', '平均 EF'];
+
+    statLabels.forEach((label) => {
       const card = document.createElement('div');
       card.className = 'stat-card';
 
       const valueEl = document.createElement('span');
       valueEl.className = 'stat-value';
-      valueEl.textContent = value;
 
       const labelEl = document.createElement('span');
       labelEl.className = 'stat-label';
@@ -930,40 +970,36 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
 
       card.append(valueEl, labelEl);
       els.dashboardStats.append(card);
+      statValues.push(valueEl);
     });
 
-    [
-      ['学习中', stats.learning],
-      ['未开始', stats.notStarted],
-    ].forEach(([label, value]) => {
+    const subValues = [];
+
+    ['学习中', '未开始'].forEach((label) => {
       const item = document.createElement('span');
       item.textContent = `${label} `;
 
       const valueEl = document.createElement('strong');
-      valueEl.textContent = String(value);
       item.append(valueEl);
       els.dashboardSubstats.append(item);
+      subValues.push(valueEl);
     });
-  }
 
-  function renderDashboardChart(buckets) {
-    els.dashboardChart.textContent = '';
-    const max = buckets.reduce((largest, count) => Math.max(largest, count), 0);
+    const chartValues = [];
+    const chartBars = [];
 
-    buckets.forEach((count, index) => {
+    for (let index = 0; index < 7; index += 1) {
       const col = document.createElement('div');
       col.className = 'chart-col';
 
       const valueEl = document.createElement('span');
       valueEl.className = 'chart-value';
-      valueEl.textContent = String(count);
 
       const track = document.createElement('div');
       track.className = 'chart-track';
 
       const bar = document.createElement('div');
       bar.className = 'chart-bar';
-      bar.style.height = max > 0 ? `${(count / max) * 100}%` : '0%';
       track.append(bar);
 
       const label = document.createElement('span');
@@ -972,9 +1008,39 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
 
       col.append(valueEl, track, label);
       els.dashboardChart.append(col);
+      chartValues.push(valueEl);
+      chartBars.push(bar);
+    }
+
+    dashboardNodes = { statValues, subValues, chartValues, chartBars };
+    return dashboardNodes;
+  }
+
+  // 刷新四个数字卡片与两条副统计
+  function renderDashboardStats(stats) {
+    const nodes = ensureDashboardNodes();
+    const values = [stats.total, stats.dueToday, stats.mastered, stats.avgEF.toFixed(2)];
+
+    values.forEach((value, index) => {
+      nodes.statValues[index].textContent = String(value);
+    });
+
+    nodes.subValues[0].textContent = String(stats.learning);
+    nodes.subValues[1].textContent = String(stats.notStarted);
+  }
+
+  // 刷新 7 天到期柱状图
+  function renderDashboardChart(buckets) {
+    const nodes = ensureDashboardNodes();
+    const max = buckets.reduce((largest, count) => Math.max(largest, count), 0);
+
+    buckets.forEach((count, index) => {
+      nodes.chartValues[index].textContent = String(count);
+      nodes.chartBars[index].style.height = max > 0 ? `${(count / max) * 100}%` : '0%';
     });
   }
 
+  // 打开看板：按当前卡组实时计算并渲染
   function openDashboard() {
     setDeckListOpen(false);
 
@@ -989,11 +1055,12 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     els.dashboardMasteryValue.textContent = `${percent}%`;
     els.dashboardMasteryBar.style.width = `${percent}%`;
     els.dashboardMasteryHint.textContent = `已掌握 ${stats.mastered} / 共 ${stats.total} 张`;
-    els.dashboardModal.hidden = false;
+    els.dashboardMasteryTrack.setAttribute('aria-valuenow', String(percent));
+    openModal(els.dashboardModal, els.btnCloseDashboard, els.btnDashboard);
   }
 
   function closeDashboard() {
-    els.dashboardModal.hidden = true;
+    closeModal(els.dashboardModal);
   }
 
   function renderReviewPanel() {
@@ -1010,17 +1077,8 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
       nextDue === null ? '下次到期：暂无' : `下次到期：${formatNextDue(nextDue)}`;
   }
 
-  function render() {
-    const total = state.cards.length;
-    const hasCards = total > 0;
-    const inReview = state.mode === 'review';
-    const noDue = inReview && !state.reviewDone && state.reviewQueue.length === 0;
-    const showReviewPanel = inReview && state.reviewDone;
-
-    renderDeckBar();
-
-    els.cardCount.textContent = `${total} 张卡片`;
-
+  // 进度文案与进度条宽度
+  function renderProgress(total, hasCards, inReview, noDue, showReviewPanel) {
     let progressText = '0 / 0';
     let progressWidth = 0;
 
@@ -1042,7 +1100,37 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
 
     els.progressLabel.textContent = progressText;
     els.progressBar.style.width = `${progressWidth * 100}%`;
+  }
 
+  // 当前卡片：正反面文字、到期提示与图片
+  function renderCurrentCard(card, inReview) {
+    if (!card) {
+      els.card.classList.remove('flipped');
+      els.frontText.textContent = '';
+      els.backText.textContent = '';
+      els.cardDueFront.hidden = true;
+      els.cardDueBack.hidden = true;
+      setCardImage(frontImageView, null);
+      setCardImage(backImageView, null);
+      return;
+    }
+
+    els.frontText.textContent = card.front;
+    els.backText.textContent = card.back || '（这张卡没有背面）';
+    els.card.classList.toggle('flipped', state.flipped);
+
+    const dueLabel = getDueLabel(card);
+    els.cardDueFront.textContent = dueLabel;
+    els.cardDueBack.textContent = dueLabel;
+    els.cardDueFront.hidden = inReview;
+    els.cardDueBack.hidden = inReview;
+
+    setCardImage(frontImageView, card.frontImage);
+    setCardImage(backImageView, card.backImage);
+  }
+
+  // 各区块的显隐与按钮可用状态
+  function renderVisibility(hasCards, inReview, noDue, showReviewPanel) {
     els.modeBrowse.classList.toggle('is-active', state.mode === 'browse');
     els.modeQuiz.classList.toggle('is-active', inReview);
     els.modeBrowse.setAttribute('aria-pressed', String(state.mode === 'browse'));
@@ -1057,31 +1145,6 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     els.resultPanel.hidden = !showReviewPanel;
     els.quizBar.hidden = !inReview || !hasCards || showReviewPanel || noDue;
     els.navBar.hidden = showReviewPanel || noDue;
-
-    if (!showReviewPanel && !noDue && hasCards) {
-      const card = inReview ? getReviewCard() || state.cards[state.index] : state.cards[state.index];
-      els.frontText.textContent = card.front;
-      els.backText.textContent = card.back || '（这张卡没有背面）';
-      els.card.classList.toggle('flipped', state.flipped);
-
-      const dueLabel = getDueLabel(card);
-      els.cardDueFront.textContent = dueLabel;
-      els.cardDueBack.textContent = dueLabel;
-      els.cardDueFront.hidden = inReview;
-      els.cardDueBack.hidden = inReview;
-
-      setCardImage(frontImageView, card.frontImage);
-      setCardImage(backImageView, card.backImage);
-    } else {
-      els.card.classList.remove('flipped');
-      els.frontText.textContent = '';
-      els.backText.textContent = '';
-      els.cardDueFront.hidden = true;
-      els.cardDueBack.hidden = true;
-      setCardImage(frontImageView, null);
-      setCardImage(backImageView, null);
-    }
-
     els.imageTools.hidden = !hasCards || showReviewPanel || noDue;
 
     const awaitingAnswer = inReview && !state.flipped && !showReviewPanel && !noDue;
@@ -1097,6 +1160,26 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     els.btnFlip.disabled = !hasCards || showReviewPanel || noDue;
     els.btnExport.disabled = !hasCards;
     els.btnExportOne.disabled = !hasCards || showReviewPanel || noDue;
+  }
+
+  // 总渲染入口：按当前状态刷新整块卡片区
+  function render() {
+    const total = state.cards.length;
+    const hasCards = total > 0;
+    const inReview = state.mode === 'review';
+    const noDue = inReview && !state.reviewDone && state.reviewQueue.length === 0;
+    const showReviewPanel = inReview && state.reviewDone;
+
+    renderDeckBar();
+    els.cardCount.textContent = `${total} 张卡片`;
+    renderProgress(total, hasCards, inReview, noDue, showReviewPanel);
+    renderVisibility(hasCards, inReview, noDue, showReviewPanel);
+
+    const showCard = !showReviewPanel && !noDue && hasCards;
+    const card = showCard
+      ? (inReview ? getReviewCard() || state.cards[state.index] : state.cards[state.index]) || null
+      : null;
+    renderCurrentCard(card, inReview);
 
     if (showReviewPanel) renderReviewPanel();
   }
@@ -1142,6 +1225,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     render();
   }
 
+  // 给当前复习卡评级并跳到下一张还没复习的到期卡
   function rateReview(quality) {
     if (state.mode !== 'review' || state.reviewDone) return;
 
@@ -1204,6 +1288,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     render();
   }
 
+  // 解析笔记并追加到当前卡组，按「正面+背面」去重
   function generate() {
     const parsed = parseNotes(els.notes.value);
     if (!parsed.length) {
@@ -1265,17 +1350,49 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
   }
 
-  function roundRect(ctx, x, y, w, h, r) {
+  // 取圆角矩形路径，同一几何只建一次 Path2D
+  function roundRectPath(x, y, w, h, r) {
     const radius = Math.min(r, w / 2, h / 2);
-    ctx.beginPath();
-    ctx.moveTo(x + radius, y);
-    ctx.arcTo(x + w, y, x + w, y + h, radius);
-    ctx.arcTo(x + w, y + h, x, y + h, radius);
-    ctx.arcTo(x, y + h, x, y, radius);
-    ctx.arcTo(x, y, x + w, y, radius);
-    ctx.closePath();
+    const key = `${x}|${y}|${w}|${h}|${radius}`;
+    const cached = roundRectCache.get(key);
+    if (cached) return cached;
+
+    const path = new Path2D();
+    path.moveTo(x + radius, y);
+    path.arcTo(x + w, y, x + w, y + h, radius);
+    path.arcTo(x + w, y + h, x, y + h, radius);
+    path.arcTo(x, y + h, x, y, radius);
+    path.arcTo(x, y, x + w, y, radius);
+    path.closePath();
+
+    if (roundRectCache.size >= ROUND_RECT_CACHE_LIMIT) roundRectCache.clear();
+    roundRectCache.set(key, path);
+    return path;
   }
 
+  // 填充圆角矩形
+  function fillRoundRect(ctx, x, y, w, h, r) {
+    ctx.fill(roundRectPath(x, y, w, h, r));
+  }
+
+  // 描边圆角矩形（内缩 0.5px 保证 1px 线清晰）
+  function strokeRoundRect(ctx, x, y, w, h, r) {
+    ctx.stroke(roundRectPath(x + 0.5, y + 0.5, w - 1, h - 1, r));
+  }
+
+  // 量文本宽度，同一字体下的同一段文本只量一次
+  function measureTextWidth(ctx, text) {
+    const key = `${ctx.font}\u0000${text}`;
+    const cached = textWidthCache.get(key);
+    if (cached !== undefined) return cached;
+
+    const width = ctx.measureText(text).width;
+    if (textWidthCache.size >= TEXT_CACHE_LIMIT) textWidthCache.clear();
+    textWidthCache.set(key, width);
+    return width;
+  }
+
+  // 逐字折行：超宽就换行，超过 maxLines 时末行加省略号
   function wrapText(ctx, text, maxWidth, maxLines) {
     const chars = Array.from(String(text || '').replace(/\s+/g, ' ').trim());
     const lines = [];
@@ -1284,7 +1401,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
 
     for (let i = 0; i < chars.length; i += 1) {
       const test = line + chars[i];
-      if (ctx.measureText(test).width > maxWidth && line) {
+      if (measureTextWidth(ctx, test) > maxWidth && line) {
         lines.push(line);
         line = chars[i];
         if (lines.length === maxLines && i < chars.length - 1) {
@@ -1299,44 +1416,63 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
 
     if (line && lines.length < maxLines) lines.push(line);
 
-    if (truncated) {
-      let last = lines[maxLines - 1].replace(/[，,。；;、\s]+$/, '');
-      while (last && ctx.measureText(last + '…').width > maxWidth) last = last.slice(0, -1);
-      lines[maxLines - 1] = last + '…';
-    }
+    if (truncated) lines[maxLines - 1] = ellipsize(ctx, lines[maxLines - 1], maxWidth);
 
     return lines;
   }
 
+  // 末行超宽时逐字回退，直到加上省略号能放进一行
+  function ellipsize(ctx, line, maxWidth) {
+    let last = line.replace(/[，,。；;、\s]+$/, '');
+    while (last && measureTextWidth(ctx, last + '…').width > maxWidth) last = last.slice(0, -1);
+    return last + '…';
+  }
+
+  // 依次画出已折好的行，返回下一行基线 y
+  function drawLines(ctx, lines, x, y, lineHeight) {
+    let cursorY = y;
+    for (let i = 0; i < lines.length; i += 1) {
+      ctx.fillText(lines[i], x, cursorY);
+      cursorY += lineHeight;
+    }
+    return cursorY;
+  }
+
+  // 同时设置字号字重与颜色
+  function useFont(ctx, weight, size, color) {
+    ctx.fillStyle = color;
+    ctx.font = `${weight} ${size}px ${EXPORT_FONT}`;
+  }
+
+  // 画一条水平分隔线
+  function drawDivider(ctx, x1, x2, y, palette) {
+    ctx.strokeStyle = palette.divider;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(x1, y);
+    ctx.lineTo(x2, y);
+    ctx.stroke();
+  }
+
+  // 整组导出里的小卡片：白底 + 题号 + 正反面
   function drawCard(ctx, card, number, x, y, w, h) {
     ctx.save();
     ctx.shadowColor = 'rgba(25, 24, 23, 0.08)';
     ctx.shadowBlur = 24;
     ctx.shadowOffsetY = 8;
-    roundRect(ctx, x, y, w, h, 20);
     ctx.fillStyle = '#fffdf9';
-    ctx.fill();
+    ctx.fill(roundRectPath(x, y, w, h, 20));
     ctx.restore();
 
     ctx.strokeStyle = '#e3ded4';
     ctx.lineWidth = 1;
-    roundRect(ctx, x + 0.5, y + 0.5, w - 1, h - 1, 20);
-    ctx.stroke();
+    strokeRoundRect(ctx, x, y, w, h, 20);
 
-    const fontStack = '"PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif';
-
-    ctx.fillStyle = '#a39b8d';
-    ctx.font = `600 12px ${fontStack}`;
+    useFont(ctx, 600, 12, '#a39b8d');
     ctx.fillText(`Q${number}`, x + 28, y + 40);
 
-    ctx.fillStyle = '#1b1a18';
-    ctx.font = `700 22px ${fontStack}`;
-    const frontLines = wrapText(ctx, card.front, w - 56, 3);
-    let frontY = y + 86;
-    frontLines.forEach((textLine) => {
-      ctx.fillText(textLine, x + 28, frontY);
-      frontY += 32;
-    });
+    useFont(ctx, 700, 22, '#1b1a18');
+    drawLines(ctx, wrapText(ctx, card.front, w - 56, 3), x + 28, y + 86, 32);
 
     const dividerY = y + h - 96;
     ctx.strokeStyle = '#ece7de';
@@ -1345,14 +1481,8 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     ctx.lineTo(x + w - 28, dividerY);
     ctx.stroke();
 
-    ctx.fillStyle = '#6f6a61';
-    ctx.font = `400 16px ${fontStack}`;
-    const backLines = wrapText(ctx, card.back || '（没有背面内容）', w - 56, 3);
-    let backY = dividerY + 32;
-    backLines.forEach((textLine) => {
-      ctx.fillText(textLine, x + 28, backY);
-      backY += 24;
-    });
+    useFont(ctx, 400, 16, '#6f6a61');
+    drawLines(ctx, wrapText(ctx, card.back || '（没有背面内容）', w - 56, 3), x + 28, dividerY + 32, 24);
   }
 
   function serializeCard(card) {
@@ -1377,6 +1507,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     };
   }
 
+  // 导出全量 v2 数据为 JSON 文件（不含 Token）
   function exportJson() {
     const payload = buildExportPayload();
 
@@ -1431,6 +1562,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     return candidate;
   }
 
+  // 校验导入数据，全部通过才写入，失败不改动现有卡组
   function importData(data) {
     if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.decks)) {
       toast('文件里没有卡组');
@@ -1503,16 +1635,9 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     const reader = new FileReader();
 
     reader.onload = () => {
-      let data;
-
-      try {
-        data = JSON.parse(String(reader.result || ''));
-      } catch (err) {
-        toast('JSON 格式不对');
-        return;
-      }
-
-      importData(data);
+      const parsed = parseJsonSafe(String(reader.result || ''), 'JSON 格式不对');
+      if (!parsed.ok) return;
+      importData(parsed.value);
     };
 
     reader.onerror = () => toast('读取文件失败');
@@ -1521,6 +1646,17 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
 
   /* ---------- 云同步：同步码 ---------- */
 
+  // 解析 JSON，失败时给出提示并返回 ok:false，绝不抛错
+  function parseJsonSafe(text, failMessage) {
+    try {
+      return { ok: true, value: JSON.parse(text) };
+    } catch (err) {
+      toast(failMessage);
+      return { ok: false, value: null };
+    }
+  }
+
+  // 把当前卡组压成同步码要用的载荷
   function buildActiveDeckPayload() {
     const deck = getActiveDeck();
     if (!deck) return null;
@@ -1536,11 +1672,13 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     };
   }
 
+  // 编码：JSON → UTF-8 安全的 base64，再加 FCS1: 前缀
   function encodeSyncCode(payload) {
     const json = JSON.stringify(payload);
     return SYNC_PREFIX + btoa(unescape(encodeURIComponent(json)));
   }
 
+  // 解码并校验同步码，任何一步失败都只提示、不改数据
   function decodeSyncCode(text) {
     const raw = String(text || '').trim();
     if (!raw.startsWith(SYNC_PREFIX)) {
@@ -1562,12 +1700,8 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
       return null;
     }
 
-    try {
-      return JSON.parse(json);
-    } catch (err) {
-      toast('同步码内容损坏，无法解析');
-      return null;
-    }
+    const parsed = parseJsonSafe(json, '同步码内容损坏，无法解析');
+    return parsed.ok ? parsed.value : null;
   }
 
   function generateSyncCode() {
@@ -1660,6 +1794,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     return `同步失败（HTTP ${status}）`;
   }
 
+  // 上传当前数据到 Gist：已有 gistId 用 PATCH，否则 POST 新建
   async function uploadToGist() {
     const token = els.ghToken.value.trim();
     if (!token) {
@@ -1698,7 +1833,14 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
         return;
       }
 
-      const data = await response.json();
+      let data;
+      try {
+        data = await response.json();
+      } catch (err) {
+        toast('Gist 返回内容无法解析');
+        return;
+      }
+
       if (data && typeof data.id === 'string' && data.id) {
         try {
           localStorage.setItem(GH_GIST_ID_KEY, data.id);
@@ -1715,6 +1857,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     }
   }
 
+  // 从 Gist 拉回备份并走同一套导入校验
   async function downloadFromGist() {
     const token = els.ghToken.value.trim();
     if (!token) {
@@ -1743,22 +1886,24 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
         return;
       }
 
-      const data = await response.json();
+      let data;
+      try {
+        data = await response.json();
+      } catch (err) {
+        toast('Gist 返回内容无法解析');
+        return;
+      }
+
       const file = data && data.files ? data.files[GH_GIST_FILE] : null;
       if (!file || typeof file.content !== 'string') {
         toast('Gist 里没有备份文件');
         return;
       }
 
-      let payload;
-      try {
-        payload = JSON.parse(file.content);
-      } catch (err) {
-        toast('备份内容损坏');
-        return;
-      }
+      const parsed = parseJsonSafe(file.content, '备份内容损坏');
+      if (!parsed.ok) return;
 
-      importData(payload);
+      importData(parsed.value);
     } catch (err) {
       toast('网络异常，请检查网络');
     } finally {
@@ -1766,34 +1911,41 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     }
   }
 
+  // 打开同步面板并刷新 Gist 状态
   function openSync() {
     setDeckListOpen(false);
     renderGistStatus();
-    els.syncModal.hidden = false;
+    openModal(els.syncModal, els.btnCloseSync, els.btnSync);
   }
 
   function closeSync() {
-    els.syncModal.hidden = true;
+    closeModal(els.syncModal);
   }
 
+  // 把画布存成 PNG 并触发下载
   function downloadCanvas(canvas, filename, message) {
-    canvas.toBlob((blob) => {
-      if (!blob) {
-        toast('导出失败，请重试');
-        return;
-      }
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      toast(message);
-    }, 'image/png');
+    try {
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          toast('导出失败，请重试');
+          return;
+        }
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        toast(message);
+      }, 'image/png');
+    } catch (err) {
+      toast('导出失败，请重试');
+    }
   }
 
+  // 整组导出：把所有卡片排成两列网格
   function exportPng() {
     if (!state.cards.length) {
       toast('先生成卡片再导出');
@@ -1821,14 +1973,10 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     ctx.fillStyle = '#f4f1ea';
     ctx.fillRect(0, 0, width, height);
 
-    const fontStack = '"PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif';
-
-    ctx.fillStyle = '#1b1a18';
-    ctx.font = `700 32px ${fontStack}`;
+    useFont(ctx, 700, 32, '#1b1a18');
     ctx.fillText('闪卡卡 FlashCard Studio', pad, 66);
 
-    ctx.fillStyle = '#6f6a63';
-    ctx.font = `400 15px ${fontStack}`;
+    useFont(ctx, 400, 15, '#6f6a63');
     ctx.fillText(`${cards.length} 张卡片 · ${formatDate(new Date())}`, pad, 98);
 
     cards.forEach((card, i) => {
@@ -1852,18 +2000,19 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     const drawY = y + (maxHeight - drawHeight) / 2;
 
     ctx.save();
-    roundRect(ctx, x, y, maxWidth, maxHeight, radius);
-    ctx.clip();
+    ctx.clip(roundRectPath(x, y, maxWidth, maxHeight, radius));
     ctx.fillStyle = background || '#f6f2e8';
     ctx.fillRect(x, y, maxWidth, maxHeight);
     ctx.drawImage(img, drawX, drawY, drawWidth, drawHeight);
     ctx.restore();
   }
 
+  // 取当前主题对应的导出配色
   function getExportPalette() {
     return EXPORT_PALETTES[state.theme] || EXPORT_PALETTES.light;
   }
 
+  // 新建导出画布并铺好主题渐变背景（每次新建：复用画布会被浏览器降级成软件渲染）
   function createExportCanvas(width, height, palette) {
     const canvas = document.createElement('canvas');
     canvas.width = width;
@@ -1879,31 +2028,31 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     return { canvas, ctx };
   }
 
+  // 卡片底板：带阴影的圆角面 + 1px 描边
   function drawExportCardBase(ctx, x, y, w, h, radius, palette) {
     ctx.save();
     ctx.shadowColor = palette.cardShadow;
     ctx.shadowBlur = 36;
     ctx.shadowOffsetY = 14;
-    roundRect(ctx, x, y, w, h, radius);
     ctx.fillStyle = palette.card;
-    ctx.fill();
+    ctx.fill(roundRectPath(x, y, w, h, radius));
     ctx.restore();
 
     ctx.strokeStyle = palette.cardBorder;
     ctx.lineWidth = 1;
-    roundRect(ctx, x + 0.5, y + 0.5, w - 1, h - 1, radius);
-    ctx.stroke();
+    strokeRoundRect(ctx, x, y, w, h, radius);
   }
 
+  // 右下角水印
   function drawWatermark(ctx, width, height, palette, marginX, marginY) {
     ctx.save();
-    ctx.fillStyle = palette.faint;
-    ctx.font = `500 12px ${EXPORT_FONT}`;
+    useFont(ctx, 500, 12, palette.faint);
     ctx.textAlign = 'right';
     ctx.fillText('闪卡卡 FlashCard Studio', width - marginX, height - marginY);
     ctx.restore();
   }
 
+  // 竖版 750×1000：可选配图，正面居中、背面在分隔线下方
   function drawPortraitCard(card, picture, palette) {
     const width = 750;
     const height = 1000;
@@ -1915,8 +2064,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     const left = 80;
     const contentW = width - left * 2;
 
-    ctx.fillStyle = palette.faint;
-    ctx.font = `600 15px ${EXPORT_FONT}`;
+    useFont(ctx, 600, 15, palette.faint);
     ctx.fillText('闪卡卡 FlashCard Studio', left, 108);
 
     if (hasImage) {
@@ -1929,46 +2077,34 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     const frontTop = hasImage ? 452 : 200;
     const frontSpace = hasImage ? 250 : 420;
 
-    ctx.fillStyle = palette.ink;
-    ctx.font = `700 ${frontSize}px ${EXPORT_FONT}`;
+    useFont(ctx, 700, frontSize, palette.ink);
     const frontLines = wrapText(ctx, card.front, contentW, 6);
-    let frontY =
+    const frontY =
       frontTop +
       Math.max(0, (frontSpace - frontLines.length * frontLineHeight) / 2) +
       (hasImage ? 32 : 46);
 
-    frontLines.forEach((line) => {
-      ctx.fillText(line, left, frontY);
-      frontY += frontLineHeight;
-    });
+    drawLines(ctx, frontLines, left, frontY, frontLineHeight);
 
     // 分隔线
-    const dividerY = hasImage ? 730 : 700;
-    ctx.strokeStyle = palette.divider;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(left, dividerY);
-    ctx.lineTo(width - left, dividerY);
-    ctx.stroke();
+    drawDivider(ctx, left, width - left, hasImage ? 730 : 700, palette);
 
     // 背面：最多 4 行
     const backSize = hasImage ? 21 : 23;
     const backLineHeight = hasImage ? 32 : 36;
     const backTop = hasImage ? 765 : 754;
 
-    ctx.fillStyle = palette.muted;
-    ctx.font = `400 ${backSize}px ${EXPORT_FONT}`;
-    const backLines = wrapText(ctx, card.back || '（没有背面内容）', contentW, 4);
-    let backY = backTop;
-
-    backLines.forEach((line) => {
-      ctx.fillText(line, left, backY);
-      backY += backLineHeight;
-    });
+    useFont(ctx, 400, backSize, palette.muted);
+    drawLines(
+      ctx,
+      wrapText(ctx, card.back || '（没有背面内容）', contentW, 4),
+      left,
+      backTop,
+      backLineHeight
+    );
 
     // 右下角进度
-    ctx.fillStyle = palette.faint;
-    ctx.font = `600 16px ${EXPORT_FONT}`;
+    useFont(ctx, 600, 16, palette.faint);
     ctx.textAlign = 'right';
     ctx.fillText(`${state.index + 1} / ${state.cards.length}`, width - left, 924);
     ctx.textAlign = 'left';
@@ -1978,6 +2114,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     return canvas;
   }
 
+  // 横版 1200×675：左题右答，中间竖线分隔
   function drawLandscapeCard(card, frontImage, backImage, palette) {
     const width = 1200;
     const height = 675;
@@ -1998,8 +2135,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     ctx.lineTo(midX, height - 80);
     ctx.stroke();
 
-    ctx.fillStyle = palette.accentText;
-    ctx.font = `700 16px ${EXPORT_FONT}`;
+    useFont(ctx, 700, 16, palette.accentText);
     ctx.fillText('题目', leftX, 104);
     ctx.fillText('答案', rightX, 104);
 
@@ -2007,35 +2143,34 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
       drawExportImage(ctx, frontImage, leftX, 132, leftW, 208, 18, palette.imageBg);
     }
 
-    const frontTop = frontImage ? 392 : 190;
-    ctx.fillStyle = palette.ink;
-    ctx.font = `700 34px ${EXPORT_FONT}`;
-    const frontLines = wrapText(ctx, card.front, leftW, frontImage ? 4 : 6);
-    let frontY = frontTop;
-    frontLines.forEach((line) => {
-      ctx.fillText(line, leftX, frontY);
-      frontY += 50;
-    });
+    useFont(ctx, 700, 34, palette.ink);
+    drawLines(
+      ctx,
+      wrapText(ctx, card.front, leftW, frontImage ? 4 : 6),
+      leftX,
+      frontImage ? 392 : 190,
+      50
+    );
 
     if (backImage) {
       drawExportImage(ctx, backImage, rightX, 132, rightW, 208, 18, palette.imageBg);
     }
 
-    const backTop = backImage ? 392 : 190;
-    ctx.fillStyle = palette.muted;
-    ctx.font = `400 24px ${EXPORT_FONT}`;
-    const backLines = wrapText(ctx, card.back || '（没有背面内容）', rightW, backImage ? 6 : 9);
-    let backY = backTop;
-    backLines.forEach((line) => {
-      ctx.fillText(line, rightX, backY);
-      backY += 38;
-    });
+    useFont(ctx, 400, 24, palette.muted);
+    drawLines(
+      ctx,
+      wrapText(ctx, card.back || '（没有背面内容）', rightW, backImage ? 6 : 9),
+      rightX,
+      backImage ? 392 : 190,
+      38
+    );
 
     drawWatermark(ctx, width, height, palette, 44, 34);
 
     return canvas;
   }
 
+  // 方形 1080×1080：只放题目，底部一行卡组名
   function drawSquareCard(card, frontImage, palette) {
     const width = 1080;
     const height = 1080;
@@ -2046,8 +2181,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     const left = 120;
     const contentW = width - left * 2;
 
-    ctx.fillStyle = palette.accentText;
-    ctx.font = `700 18px ${EXPORT_FONT}`;
+    useFont(ctx, 700, 18, palette.accentText);
     ctx.fillText('题目', left, 140);
 
     if (frontImage) {
@@ -2059,21 +2193,16 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     const lineHeight = frontImage ? 74 : 88;
     const frontSize = frontImage ? 48 : 58;
 
-    ctx.fillStyle = palette.ink;
-    ctx.font = `700 ${frontSize}px ${EXPORT_FONT}`;
+    useFont(ctx, 700, frontSize, palette.ink);
     const frontLines = wrapText(ctx, card.front, contentW, frontImage ? 4 : 6);
-    let frontY =
+    const frontY =
       top + Math.max(0, (bottom - top - frontLines.length * lineHeight) / 2) + lineHeight * 0.7;
 
-    frontLines.forEach((line) => {
-      ctx.fillText(line, left, frontY);
-      frontY += lineHeight;
-    });
+    drawLines(ctx, frontLines, left, frontY, lineHeight);
 
     const deck = getActiveDeck();
     const deckName = deck ? deck.name : '默认卡组';
-    ctx.fillStyle = palette.muted;
-    ctx.font = `500 20px ${EXPORT_FONT}`;
+    useFont(ctx, 500, 20, palette.muted);
     const deckLines = wrapText(ctx, `闪卡卡 · ${deckName}`, 720, 1);
     if (deckLines.length) ctx.fillText(deckLines[0], left, height - 86);
 
@@ -2082,6 +2211,59 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     return canvas;
   }
 
+  // 封面上半部分：品牌条、卡组名、卡片数、分隔线，返回预览区起始 y
+  function drawCoverHeader(ctx, deck, palette, left, contentW, width) {
+    ctx.fillStyle = palette.accent;
+    fillRoundRect(ctx, left, 150, 10, 58, 5);
+
+    useFont(ctx, 800, 42, palette.ink);
+    ctx.fillText('闪卡卡', left + 26, 196);
+
+    useFont(ctx, 500, 15, palette.faint);
+    ctx.fillText('FlashCard Studio', left + 26, 226);
+
+    useFont(ctx, 800, 62, palette.ink);
+    const nameY = drawLines(ctx, wrapText(ctx, deck.name, contentW, 2), left, 332, 76);
+
+    useFont(ctx, 700, 30, palette.accentText);
+    ctx.fillText(`${deck.cards.length} 张卡片`, left, nameY + 18);
+
+    const dividerY = nameY + 72;
+    drawDivider(ctx, left, width - left, dividerY, palette);
+
+    useFont(ctx, 600, 16, palette.faint);
+    ctx.fillText('前 3 张', left, dividerY + 44);
+
+    return dividerY + 108;
+  }
+
+  // 封面预览区：前 3 张卡的序号 + 题目，空卡组给一句提示
+  function drawCoverPreview(ctx, deck, palette, left, contentW, rowY) {
+    const preview = deck.cards.slice(0, 3);
+
+    if (!preview.length) {
+      useFont(ctx, 400, 26, palette.muted);
+      ctx.fillText('这个卡组还没有卡片', left, rowY);
+      return;
+    }
+
+    preview.forEach((item, index) => {
+      ctx.fillStyle = palette.accentSoft;
+      fillRoundRect(ctx, left, rowY - 34, 44, 44, 12);
+
+      useFont(ctx, 700, 18, palette.accentText);
+      ctx.textAlign = 'center';
+      ctx.fillText(String(index + 1), left + 22, rowY - 6);
+      ctx.textAlign = 'left';
+
+      useFont(ctx, 400, 28, palette.ink);
+      drawLines(ctx, wrapText(ctx, item.front, contentW - 76, 2), left + 68, rowY, 36);
+
+      rowY += 168;
+    });
+  }
+
+  // 卡组封面 1080×1350：卡组名 + 卡片数 + 前 3 张预览
   function drawDeckCover(palette) {
     const deck = getActiveDeck();
     if (!deck) return null;
@@ -2094,76 +2276,9 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
 
     const left = 120;
     const contentW = width - left * 2;
+    const rowY = drawCoverHeader(ctx, deck, palette, left, contentW, width);
 
-    ctx.fillStyle = palette.accent;
-    roundRect(ctx, left, 150, 10, 58, 5);
-    ctx.fill();
-
-    ctx.fillStyle = palette.ink;
-    ctx.font = `800 42px ${EXPORT_FONT}`;
-    ctx.fillText('闪卡卡', left + 26, 196);
-
-    ctx.fillStyle = palette.faint;
-    ctx.font = `500 15px ${EXPORT_FONT}`;
-    ctx.fillText('FlashCard Studio', left + 26, 226);
-
-    ctx.fillStyle = palette.ink;
-    ctx.font = `800 62px ${EXPORT_FONT}`;
-    const nameLines = wrapText(ctx, deck.name, contentW, 2);
-    let nameY = 332;
-    nameLines.forEach((line) => {
-      ctx.fillText(line, left, nameY);
-      nameY += 76;
-    });
-
-    ctx.fillStyle = palette.accentText;
-    ctx.font = `700 30px ${EXPORT_FONT}`;
-    ctx.fillText(`${deck.cards.length} 张卡片`, left, nameY + 18);
-
-    const dividerY = nameY + 72;
-    ctx.strokeStyle = palette.divider;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(left, dividerY);
-    ctx.lineTo(width - left, dividerY);
-    ctx.stroke();
-
-    ctx.fillStyle = palette.faint;
-    ctx.font = `600 16px ${EXPORT_FONT}`;
-    ctx.fillText('前 3 张', left, dividerY + 44);
-
-    const preview = deck.cards.slice(0, 3);
-    let rowY = dividerY + 108;
-
-    if (!preview.length) {
-      ctx.fillStyle = palette.muted;
-      ctx.font = `400 26px ${EXPORT_FONT}`;
-      ctx.fillText('这个卡组还没有卡片', left, rowY);
-    }
-
-    preview.forEach((item, index) => {
-      ctx.fillStyle = palette.accentSoft;
-      roundRect(ctx, left, rowY - 34, 44, 44, 12);
-      ctx.fill();
-
-      ctx.fillStyle = palette.accentText;
-      ctx.font = `700 18px ${EXPORT_FONT}`;
-      ctx.textAlign = 'center';
-      ctx.fillText(String(index + 1), left + 22, rowY - 6);
-      ctx.textAlign = 'left';
-
-      ctx.fillStyle = palette.ink;
-      ctx.font = `400 28px ${EXPORT_FONT}`;
-      const lines = wrapText(ctx, item.front, contentW - 76, 2);
-      let textY = rowY;
-      lines.forEach((line) => {
-        ctx.fillText(line, left + 68, textY);
-        textY += 36;
-      });
-
-      rowY += 168;
-    });
-
+    drawCoverPreview(ctx, deck, palette, left, contentW, rowY);
     drawWatermark(ctx, width, height, palette, 72, 50);
 
     return canvas;
@@ -2183,6 +2298,7 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     }
   }
 
+  // 按下拉框选中的模板导出当前这张卡（或卡组封面）
   async function exportOne() {
     if (!state.cards.length || state.reviewDone) return;
 
@@ -2312,6 +2428,12 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
     event.stopPropagation();
     setDeckListOpen(!deckListOpen);
   });
+  // 卡组列表点击委托：条目每次重建都不需要重新绑定
+  els.deckList.addEventListener('click', (event) => {
+    const item = event.target.closest('.deck-item');
+    if (!item || !els.deckList.contains(item)) return;
+    switchDeck(item.dataset.deckId);
+  });
   els.btnNewDeck.addEventListener('click', createDeck);
   els.btnRenameDeck.addEventListener('click', renameDeck);
   els.btnDeleteDeck.addEventListener('click', deleteDeck);
@@ -2357,6 +2479,8 @@ A: 因为它逼你“回忆”而不是“重读”，回忆一次通常比读�
   els.card.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
+      // 阻止冒泡，避免 document 上的全局快捷键再翻一次
+      event.stopPropagation();
       flip();
     }
   });

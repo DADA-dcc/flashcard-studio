@@ -145,7 +145,7 @@
             <p>今天没有要复习的卡片</p>
           </div>
 
-          <div id="resultPanel" class="result-panel" hidden>
+          <div id="resultPanel" class="result-panel" aria-live="polite" hidden>
             <div class="result-head">
               <div>
                 <span class="result-kicker">复习完成</span>
@@ -208,20 +208,28 @@
         <button id="btnCloseDashboard" class="btn btn-ghost btn-small" type="button">关闭</button>
       </div>
 
-      <div id="dashboardStats" class="dashboard-stats"></div>
-      <div id="dashboardSubstats" class="dashboard-substats"></div>
+      <div id="dashboardStats" class="dashboard-stats" role="group" aria-label="总览统计"></div>
+      <div id="dashboardSubstats" class="dashboard-substats" role="group" aria-label="学习阶段分布"></div>
 
       <div class="dashboard-section">
-        <h3>未来 7 天到期</h3>
-        <div id="dashboardChart" class="dashboard-chart"></div>
+        <h3 id="dashboardChartTitle">未来 7 天到期</h3>
+        <div id="dashboardChart" class="dashboard-chart" role="group" aria-labelledby="dashboardChartTitle"></div>
       </div>
 
       <div class="dashboard-section">
         <div class="dashboard-mastery-head">
-          <h3>掌握度</h3>
+          <h3 id="dashboardMasteryTitle">掌握度</h3>
           <span id="dashboardMasteryValue" class="dashboard-mastery-value">0%</span>
         </div>
-        <div class="mastery-track"><div id="dashboardMasteryBar" class="mastery-bar"></div></div>
+        <div
+          id="dashboardMasteryTrack"
+          class="mastery-track"
+          role="progressbar"
+          aria-labelledby="dashboardMasteryTitle"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="0"
+        ><div id="dashboardMasteryBar" class="mastery-bar"></div></div>
         <p id="dashboardMasteryHint" class="dashboard-hint">已掌握 0 / 共 0 张</p>
       </div>
     </section>
@@ -251,12 +259,14 @@
           class="sync-textarea"
           readonly
           spellcheck="false"
+          aria-label="生成的同步码"
           placeholder="点「生成同步码」后显示在这里"
         ></textarea>
         <textarea
           id="syncCodeInput"
           class="sync-textarea"
           spellcheck="false"
+          aria-label="要导入的同步码"
           placeholder="粘贴 FCS1: 开头的同步码"
         ></textarea>
         <div class="sync-actions">
@@ -274,14 +284,15 @@
           type="password"
           autocomplete="off"
           spellcheck="false"
+          aria-describedby="ghTokenHint"
           placeholder="ghp_..."
         />
-        <p class="sync-hint">GitHub → Settings → Developer settings → Personal access tokens，勾选 gist 权限即可。</p>
+        <p id="ghTokenHint" class="sync-hint">GitHub → Settings → Developer settings → Personal access tokens，勾选 gist 权限即可。</p>
         <div class="sync-actions">
           <button id="btnGistUpload" class="btn btn-primary btn-small" type="button">上传到 Gist</button>
           <button id="btnGistDownload" class="btn btn-ghost btn-small" type="button">从 Gist 下载</button>
         </div>
-        <p id="gistStatus" class="sync-status">尚未上传备份</p>
+        <p id="gistStatus" class="sync-status" aria-live="polite">尚未上传备份</p>
       </div>
     </section>
   </div>
